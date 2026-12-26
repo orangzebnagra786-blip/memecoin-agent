@@ -51,7 +51,7 @@ Maksimal 50 kata.
 
         const completion =
             await groq.chat.completions.create({
-                model: "llama-3.1-8b-instant",
+                model: "openai/gpt-oss-20b",
                 messages: [
                     {
                         role: "system",
@@ -64,7 +64,7 @@ Maksimal 50 kata.
                     }
                 ],
                 temperature: 0.3,
-                max_tokens: 50
+                max_tokens: 300
             });
 
         return completion.choices[0].message.content;
