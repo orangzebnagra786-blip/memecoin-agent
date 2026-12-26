@@ -6,9 +6,16 @@ const groq = new Groq({
     apiKey: process.env.GROQ_API_KEY
 });
 
+const aiCache = new Map();
+const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 async function analyzeToken(token) {
 
     try {
+        const cacheKey = String(token.token_address || token.symbol || "").toLowerCase();
+        const cached = cacheKey ? aiCache.get(cacheKey) : null;
+        if (cached && cached.expiresAt > Date.now()) {
+            return cached.text;
+        }
 
         const prompt = `
 Anda adalah analis memecoin Solana profesional gunakan bahasa inggris.
@@ -68,7 +75,15 @@ Maksimal 50 kata.
                 max_tokens: 800
             });
 
-        return completion.choices[0].message.content;
+        const result = completion.choices[0].message.content?.trim() || null;
+        if (result && cacheKey) {
+            if (aiCache.size > 500) {
+                const oldestKey = aiCache.keys().next().value;
+                aiCache.delete(oldestKey);
+            }
+            aiCache.set(cacheKey, { text: result, expiresAt: Date.now() + CACHE_TTL_MS });
+        }
+        return result;
 
     } catch (err) {
 
@@ -77,7 +92,11 @@ Maksimal 50 kata.
             err.response?.data || err.message
         );
 
-        return null;
+        const status = err.status || err.response?.status;
+        if (status === 429) {
+            return "Rate limit reached — retrying soon.";
+        }
+        return "Unavailable";
     }
 }
 
