@@ -40,7 +40,7 @@ Tugas:
 
 Format output WAJIB:
 
-Kesimpulan:
+Summary:
 ...
 
 Risk:
@@ -64,7 +64,8 @@ Maksimal 50 kata.
                     }
                 ],
                 temperature: 0.3,
-                max_tokens: 300
+                reasoning_effort: "low",
+                max_tokens: 800
             });
 
         return completion.choices[0].message.content;
