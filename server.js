@@ -12,7 +12,7 @@ const topGainersRoute = require("./routes/topGainers");
 const updatePortfolio = require("./services/portfolioTracker");
 
 require("./config/db");
-require("./telegramBot");
+require("./telegrambot");
 const app = express();
 
 /*
