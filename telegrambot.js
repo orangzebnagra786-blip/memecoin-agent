@@ -1,6 +1,7 @@
 const TelegramBot = require("node-telegram-bot-api");
 const db = require("./config/db");
 const axios = require("axios");
+const { getTopPumpfunBought, getRecentMigrations, getPumpfunStats } = require("./services/pumpfun");
 
 const bot = new TelegramBot(process.env.TELEGRAM_BOT_TOKEN, {
   polling: true,
@@ -278,6 +279,64 @@ bot.onText(/\/whales/, async (msg) => {
     await bot.sendMessage(chatId, "Could not load whale activity right now.");
   }
 });
+// --- /pumpwhales (Most-Bought & Biggest Live Whale Buys on Pump.fun) ---
+bot.onText(/\/pumpwhales/, async (msg) => {
+  const chatId = msg.chat.id;
+  if (!isAllowedChat(chatId)) return;
+
+  const pStats = getPumpfunStats();
+  const top = getTopPumpfunBought(10);
+
+  if (!top.length) {
+    return bot.sendMessage(
+      chatId,
+      `Pump.fun WS is ${pStats.connected ? "connected" : "reconnecting"} (migrations: ${pStats.cachedMigrations}, tracking: ${pStats.subscribedTradeMints}). Waiting for live trades...`
+    );
+  }
+
+  const lines = top.map((t, i) => {
+    const tag = t.migrated ? " [GRADUATED]" : "";
+    return (
+      `${i + 1}. <b>${escapeHtml(t.symbol)}</b>${tag}\n` +
+      `   Inflow: <b>${t.totalBuySol} SOL</b> | Buys: <b>${t.buyCount}</b> | Unique Buyers: <b>${t.uniqueBuyers}</b>\n` +
+      `   Whale Buys (≥${pStats.whaleMinSol} SOL): <b>${t.whaleBuyCount}</b> (${t.whaleBuyers} wallets) | Max: <b>${t.largestBuySol} SOL</b>\n` +
+      `   <code>${escapeHtml(t.mint)}</code>`
+    );
+  });
+
+  await bot.sendMessage(
+    chatId,
+    `<b>🔥 Pump.fun Live Most-Bought & Whale Buys</b>\n<i>Tracked wallets: ${pStats.trackedWalletsCount} | Auto-learned: ${pStats.autoLearnedWallets} | Migrations: ${pStats.migrations}</i>\n\n${lines.join("\n\n")}`,
+    { parse_mode: "HTML", disable_web_page_preview: true }
+  );
+});
+
+// --- /migrations (Latest Pump.fun Bonding-Curve Graduations) ---
+bot.onText(/\/migrations/, async (msg) => {
+  const chatId = msg.chat.id;
+  if (!isAllowedChat(chatId)) return;
+
+  const list = getRecentMigrations(10);
+  if (!list.length) {
+    return bot.sendMessage(
+      chatId,
+      "No Pump.fun bonding-curve graduations captured yet since last restart. They will appear here automatically."
+    );
+  }
+
+  const lines = list.map((m, i) => {
+    const mins = Math.max(0, Math.round((Date.now() - m.migratedAt) / 60000));
+    const sym = escapeHtml(m.symbol || m.tokenAddress.slice(0, 6));
+    return `${i + 1}. <b>${sym}</b> (${mins}m ago · ${escapeHtml(m.pool)})\n   <code>${escapeHtml(m.tokenAddress)}</code>`;
+  });
+
+  await bot.sendMessage(
+    chatId,
+    `<b>🎓 Latest Pump.fun Graduated Coins</b>\n\n${lines.join("\n\n")}`,
+    { parse_mode: "HTML", disable_web_page_preview: true }
+  );
+});
+
 
 // --- /news (Google News Solana Memecoin + Crypto RSS Headlines) ---
 const RSS_FEEDS = [
