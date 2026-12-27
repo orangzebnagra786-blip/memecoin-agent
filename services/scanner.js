@@ -11,6 +11,15 @@ const { checkRug } = require("./rugcheck");
 const { detectWhale } = require("./whale");
 const { alreadySent, saveSignal } = require("./signalTracker");
 
+const MAX_PAIR_AGE_HOURS = Number(process.env.MAX_PAIR_AGE_HOURS || 6);
+const MIN_LIQUIDITY_USD = Number(process.env.MIN_LIQUIDITY_USD || 10000);
+const MIN_VOLUME_24H_USD = Number(process.env.MIN_VOLUME_24H_USD || 25000);
+const MIN_BUYS_24H = Number(process.env.MIN_BUYS_24H || 30);
+const MIN_BUY_RATIO = Number(process.env.MIN_BUY_RATIO || 1.2);
+const MAX_TOP_HOLDER_PCT = Number(process.env.MAX_TOP_HOLDER_PCT || 20);
+const MIN_SOCIAL_LINKS = Number(process.env.MIN_SOCIAL_LINKS || 1);
+const ALERT_MIN_SCORE = Number(process.env.ALERT_MIN_SCORE || 70);
+
 async function scan() {
   const tokens = await getNewTokens();
   let processed = 0;
@@ -46,9 +55,25 @@ async function scan() {
             |--------------------------------------------------------------------------
             */
 
-      if (liquidity < 5000) {
+      const createdAtMs = Number(pair.pairCreatedAt || 0);
+      const ageHours = createdAtMs > 0 ? (Date.now() - createdAtMs) / (1000 * 60 * 60) : 0;
+      if (MAX_PAIR_AGE_HOURS > 0 && createdAtMs > 0 && ageHours > MAX_PAIR_AGE_HOURS) {
         continue;
       }
+
+      if (
+        liquidity < MIN_LIQUIDITY_USD ||
+        volume < MIN_VOLUME_24H_USD ||
+        buys < MIN_BUYS_24H ||
+        buyRatio < MIN_BUY_RATIO
+      ) {
+        continue;
+      }
+
+      const socialCount =
+        (Array.isArray(token.links) ? token.links.length : 0) +
+        (Array.isArray(pair.info?.socials) ? pair.info.socials.length : 0) +
+        (Array.isArray(pair.info?.websites) ? pair.info.websites.length : 0);
 
       /*
             |--------------------------------------------------------------------------
@@ -117,6 +142,12 @@ async function scan() {
       });
 
       const signal = getSignal(score);
+      const passedStrictGate =
+        rugStatus !== "RISK" &&
+        topHolder <= MAX_TOP_HOLDER_PCT &&
+        socialCount >= MIN_SOCIAL_LINKS &&
+        score >= ALERT_MIN_SCORE &&
+        signal === "BUY";
       processed++;
 
       if (signal === "BUY") {
@@ -193,19 +224,23 @@ WHERE token_address = ?
             |--------------------------------------------------------------------------
             */
 
-      const aiAnalysis = await analyzeToken({
-        symbol: pair.baseToken.symbol,
-
-        liquidity,
-
-        volume,
-
-        mcap,
-
-        top_holder: topHolder,
-
-        score,
-      });
+      let aiAnalysis = "Filtered (strict gate)";
+      let sentBefore = false;
+      if (passedStrictGate) {
+        sentBefore = await alreadySent(pair.baseToken.address);
+        if (!sentBefore) {
+          aiAnalysis = await analyzeToken({
+            symbol: pair.baseToken.symbol,
+            liquidity,
+            volume,
+            mcap,
+            top_holder: topHolder,
+            score,
+          });
+        } else {
+          aiAnalysis = "Already alerted (6h cooldown)";
+        }
+      }
 
       console.log("");
       console.log("================================");
@@ -229,12 +264,11 @@ WHERE token_address = ?
 |--------------------------------------------------------------------------
 */
 
-      if (signal === "BUY" || (signal === "WATCH" && score >= 60)) {
-        const sent = await alreadySent(pair.baseToken.address);
-
-        if (!sent) {
+      if (passedStrictGate) {
+        if (!sentBefore) {
+          const ageLabel = createdAtMs > 0 ? `${ageHours.toFixed(1)}h` : "N/A";
           await sendTelegram(
-            `${signal === "BUY" ? "🚀 BUY SIGNAL" : "👀 WATCH SIGNAL"}
+            `🚀 STRICT BUY SIGNAL
 
 🪙 Token
 <b>${pair.baseToken.symbol}</b>
@@ -245,14 +279,23 @@ WHERE token_address = ?
 📊 Score
 <b>${score}</b>
 
+⏱ Token Age
+<b>${ageLabel}</b>
+
 💧 Liquidity
 <b>$${formatNum(liquidity)}</b>
 
-📈 Volume
+📈 Volume (24h)
 <b>$${formatNum(volume)}</b>
+
+🔥 Buys / Sells
+<b>${buys} / ${sells} (${buyRatio.toFixed(2)}x)</b>
 
 🏦 MCAP
 <b>$${formatNum(mcap)}</b>
+
+👥 Top Holder
+<b>${topHolder}%</b>
 
 🐋 Whale Entry
 <b>${whaleCount}</b>
@@ -261,7 +304,7 @@ WHERE token_address = ?
 <b>${smartWalletCount}</b>
 
 🛡 Rug Status
-<b>${rugStatus}</b>
+<b>${rugStatus}</b> (score: ${rugScore})
 
 🔗 DexScreener
 https://dexscreener.com/solana/${pair.pairAddress}
