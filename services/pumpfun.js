@@ -121,7 +121,7 @@ async function loadTrackedWallets() {
   }
 
   try {
-    const [rows] = await db.query(
+    const [rows] = await db.promise().query(
       "SELECT wallet_address FROM smart_wallets ORDER BY id DESC LIMIT ?",
       [MAX_TRACKED_WALLETS]
     );
@@ -252,7 +252,7 @@ async function handleAutoLearnWhale(wallet, mint, solAmount, symbol) {
     stats.autoLearnedWhales += 1;
 
     try {
-      await db.query(
+      await db.promise().query(
         "INSERT IGNORE INTO smart_wallets (wallet_address, source, notes) VALUES (?, ?, ?)",
         [wallet, "pumpfun_auto", `Auto-learned on ${solAmount.toFixed(2)} SOL buy of ${symbol || mint}`]
       );
