@@ -1,5 +1,6 @@
 const TelegramBot = require("node-telegram-bot-api");
 const db = require("./config/db");
+const axios = require("axios");
 
 const bot = new TelegramBot(process.env.TELEGRAM_BOT_TOKEN, {
   polling: true,
@@ -13,6 +14,18 @@ const fmtPct = (val) => {
 };
 
 const fmtUsd = (val) => `$${Number(val || 0).toLocaleString()}`;
+
+const escapeHtml = (str) =>
+  String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+
+const isAllowedChat = (chatId) => {
+  const allowed = (process.env.TELEGRAM_CHAT_ID || "").trim();
+  return !allowed || String(chatId) === allowed;
+};
 
 bot.onText(/\/stats/, async (msg) => {
   try {
@@ -102,7 +115,7 @@ _Top 10 Performing Calls_
 `;
 
     tokens.forEach((token, index) => {
-      const rank = index < 3 ? medals[index] : `▫️ #${index + 1}`;
+      const rank = index < 3 ? medals[index] : `▫ #${index + 1}`;
       text += `\n${rank}  *${token.symbol}*  →  *${fmtPct(token.ath_gain)}*`;
     });
 
@@ -207,6 +220,237 @@ _Real-time Memecoin Intelligence_`;
     await bot.sendMessage(
       msg.chat.id,
       "❌ Gagal memuat data token. Coba lagi nanti.",
+    );
+  }
+});
+
+// --- /whales (Top Whale & Smart Wallet Activity) ---
+bot.onText(/\/whales/, async (msg) => {
+  const chatId = msg.chat.id;
+  if (!isAllowedChat(chatId)) return;
+
+  try {
+    const [rows] = await db.promise().query(`
+      SELECT
+        address,
+        symbol,
+        whale_count,
+        smart_wallet_count,
+        volume,
+        liquidity,
+        top_holder,
+        rug_status,
+        score,
+        signal_type
+      FROM tokens
+      WHERE rug_status != 'RISK'
+        AND (whale_count > 0 OR smart_wallet_count > 0 OR volume >= 50000)
+      ORDER BY (whale_count * 10 + smart_wallet_count * 15) DESC, volume DESC
+      LIMIT 10
+    `);
+
+    if (!rows.length) {
+      return bot.sendMessage(
+        chatId,
+        "No high-activity whale coins found yet. Wait for the next scan cycle."
+      );
+    }
+
+    const lines = rows.map((t, i) => {
+      const sym = escapeHtml(t.symbol || "UNKNOWN");
+      const addr = escapeHtml(t.address || "");
+      const vol = fmtUsd(t.volume);
+      const liq = fmtUsd(t.liquidity);
+      return (
+        `${i + 1}. <b>${sym}</b> (${escapeHtml(t.signal_type || "N/A")} · Score <b>${t.score}</b>)\n` +
+        `   Whales: <b>${t.whale_count}</b> | Smart Wallets: <b>${t.smart_wallet_count}</b> | Top: <b>${t.top_holder}%</b>\n` +
+        `   Vol: ${vol} | Liq: ${liq} | <code>${addr}</code>`
+      );
+    });
+
+    await bot.sendMessage(
+      chatId,
+      `<b>🐋 Top Whale & Smart Wallet Activity</b>\n\n${lines.join("\n\n")}`,
+      { parse_mode: "HTML", disable_web_page_preview: true }
+    );
+  } catch (err) {
+    console.error("Whales /whales error:", err.message);
+    await bot.sendMessage(chatId, "Could not load whale activity right now.");
+  }
+});
+
+// --- /news (Google News Solana Memecoin + Crypto RSS Headlines) ---
+const RSS_FEEDS = [
+  {
+    name: "Google News",
+    url: "https://news.google.com/rss/search?q=solana+memecoin&hl=en-US&gl=US&ceid=US:en",
+  },
+  { name: "CoinDesk", url: "https://www.coindesk.com/arc/outboundfeeds/rss/" },
+  { name: "Decrypt", url: "https://decrypt.co/feed" },
+  { name: "Cointelegraph", url: "https://cointelegraph.com/rss" },
+];
+
+const decodeXml = (str) =>
+  String(str || "")
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/<[^>]+>/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+const extractRssItems = (xml, sourceName) => {
+  const items = [];
+  const blocks = String(xml || "").match(/<item[\s\S]*?<\/item>/gi) || [];
+  for (const block of blocks.slice(0, 4)) {
+    const titleMatch = block.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    const linkMatch = block.match(/<link[^>]*>([\s\S]*?)<\/link>/i);
+    const title = decodeXml(titleMatch ? titleMatch[1] : "");
+    const link = decodeXml(linkMatch ? linkMatch[1] : "");
+    if (title) items.push({ source: sourceName, title: title.slice(0, 140), link });
+  }
+  return items;
+};
+
+bot.onText(/\/news/, async (msg) => {
+  const chatId = msg.chat.id;
+  if (!isAllowedChat(chatId)) return;
+
+  try {
+    const results = await Promise.allSettled(
+      RSS_FEEDS.map((feed) =>
+        axios
+          .get(feed.url, {
+            timeout: 10000,
+            headers: { "User-Agent": "Mozilla/5.0 (compatible; MemecoinAgent/1.0)" },
+          })
+          .then((res) => extractRssItems(res.data, feed.name))
+      )
+    );
+
+    const seen = new Set();
+    const headlines = [];
+    for (const r of results) {
+      if (r.status !== "fulfilled") continue;
+      for (const item of r.value) {
+        const key = item.title.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        headlines.push(item);
+        if (headlines.length >= 10) break;
+      }
+      if (headlines.length >= 10) break;
+    }
+
+    if (!headlines.length) {
+      return bot.sendMessage(
+        chatId,
+        "Could not fetch crypto & Google News headlines right now. Try again shortly."
+      );
+    }
+
+    const lines = headlines.map((h, i) => {
+      const title = escapeHtml(h.title);
+      const src = escapeHtml(h.source);
+      return h.link && /^https?:\/\//i.test(h.link)
+        ? `${i + 1}. <a href="${escapeHtml(h.link)}">${title}</a> (${src})`
+        : `${i + 1}. ${title} (${src})`;
+    });
+
+    await bot.sendMessage(
+      chatId,
+      `<b>📰 Google News & Crypto Headlines</b>\n\n${lines.join("\n\n")}`,
+      { parse_mode: "HTML", disable_web_page_preview: true }
+    );
+  } catch (err) {
+    console.error("RSS /news error:", err.message);
+    await bot.sendMessage(chatId, "Error loading crypto & Google News headlines.");
+  }
+});
+
+// --- /xcheck <query> (XFlux X/Twitter Hype Check) ---
+const xfluxCache = new Map();
+const xfluxDailyUsage = { day: "", count: 0 };
+
+bot.onText(/\/xcheck(?:\s+(.+))?/, async (msg, match) => {
+  const chatId = msg.chat.id;
+  if (!isAllowedChat(chatId)) return;
+
+  const query = (match && match[1] ? match[1] : "").trim().slice(0, 60);
+  if (!query) {
+    return bot.sendMessage(chatId, "Usage: /xcheck solana");
+  }
+
+  const apiKey = (process.env.XFLUX_API_KEY || "").trim();
+  if (!apiKey) {
+    return bot.sendMessage(
+      chatId,
+      "XFlux API is not configured yet. Add XFLUX_API_KEY in Railway Variables for memecoin-agent to enable /xcheck."
+    );
+  }
+
+  const cacheKey = query.toLowerCase();
+  const cached = xfluxCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return bot.sendMessage(chatId, `${cached.html}\n<i>(cached)</i>`, {
+      parse_mode: "HTML",
+      disable_web_page_preview: true,
+    });
+  }
+
+  const today = new Date().toISOString().slice(0, 10);
+  if (xfluxDailyUsage.day !== today) {
+    xfluxDailyUsage.day = today;
+    xfluxDailyUsage.count = 0;
+  }
+  const dailyCap = Math.max(0, Number(process.env.XFLUX_DAILY_CAP || 10));
+  if (dailyCap === 0 || xfluxDailyUsage.count >= dailyCap) {
+    return bot.sendMessage(
+      chatId,
+      `XFlux daily limit reached (${xfluxDailyUsage.count}/${dailyCap} today).`
+    );
+  }
+
+  const baseUrl = (process.env.XFLUX_BASE_URL || "https://www.xfluxapi.com/api/v1")
+    .trim()
+    .replace(/\/+$/, "");
+  const limit = 10;
+
+  try {
+    xfluxDailyUsage.count += 1;
+    const res = await axios.get(`${baseUrl}/search`, {
+      params: { q: query, limit },
+      headers: { Authorization: `Bearer ${apiKey}` },
+      timeout: 12000,
+    });
+
+    const items = Array.isArray(res.data?.data) ? res.data.data : [];
+    const countLabel = items.length >= limit ? `${items.length}+` : String(items.length);
+    const tweets = items
+      .slice(0, 3)
+      .map((t) => String(t?.text || "").trim().slice(0, 160))
+      .filter(Boolean);
+
+    const previewText = tweets.length
+      ? tweets.map((t, i) => `${i + 1}. ${escapeHtml(t)}`).join("\n\n")
+      : "No recent posts found.";
+
+    const html = `<b>🔎 X/Twitter Buzz: ${escapeHtml(query)}</b>\nMatches: <b>${countLabel}</b> (${xfluxDailyUsage.count}/${dailyCap} today)\n\n${previewText}`;
+    xfluxCache.set(cacheKey, { html, expiresAt: Date.now() + 3600 * 1000 });
+
+    await bot.sendMessage(chatId, html, {
+      parse_mode: "HTML",
+      disable_web_page_preview: true,
+    });
+  } catch (err) {
+    const status = err.response?.status;
+    console.error("XFlux /xcheck error:", status || err.message);
+    await bot.sendMessage(
+      chatId,
+      `Could not complete X/Twitter check (${status ? `HTTP ${status}` : "network error"}).`
     );
   }
 });
