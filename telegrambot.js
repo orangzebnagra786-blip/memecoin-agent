@@ -2,6 +2,7 @@ const TelegramBot = require("node-telegram-bot-api");
 const db = require("./config/db");
 const axios = require("axios");
 const { getTopPumpfunBought, getRecentMigrations, getPumpfunStats } = require("./services/pumpfun");
+const { generateMemeIdeasReport, startIdeaAutoDigest } = require("./services/Ideahunter");
 
 const bot = new TelegramBot(process.env.TELEGRAM_BOT_TOKEN, {
   polling: true,
@@ -513,5 +514,35 @@ bot.onText(/\/xcheck(?:\s+(.+))?/, async (msg, match) => {
     );
   }
 });
+// --- /ideas [fresh] (24h Viral Trend & Market Meta -> Original Meme-Coin Ideas) ---
+bot.onText(/\/ideas(?:\s+(fresh))?/i, async (msg, match) => {
+  const chatId = msg.chat.id;
+  if (!isAllowedChat(chatId)) return;
+
+  const forceRefresh = Boolean(match && match[1]);
+  await bot.sendMessage(
+    chatId,
+    forceRefresh
+      ? "🔎 Scanning fresh 24h viral news, X buzz, and Solana market clusters..."
+      : "💡 Loading top meme-coin ideas (use /ideas fresh to force a new scan)..."
+  );
+
+  try {
+    const { html } = await generateMemeIdeasReport({ forceRefresh });
+    await bot.sendMessage(chatId, html, {
+      parse_mode: "HTML",
+      disable_web_page_preview: true,
+    });
+  } catch (err) {
+    console.error("IdeaHunter /ideas error:", err.message);
+    await bot.sendMessage(
+      chatId,
+      "Could not generate meme-coin ideas right now. Please try again in a few minutes."
+    );
+  }
+});
+
+// Start 24h automatic Idea Hunter digest
+startIdeaAutoDigest(bot);
 
 console.log("🤖 Telegram Command Bot Running...");
