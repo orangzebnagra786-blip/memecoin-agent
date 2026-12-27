@@ -260,34 +260,30 @@ async function analyzeMarketClusters() {
 }
 
 function buildFallbackJson(headlines, clusters) {
-  const topThemes = clusters.themes
+  const saturated = clusters.themes
+    .filter((t) => t.competition === "High" || t.count >= 4)
     .slice(0, 3)
-    .map((t) => `${t.label} (${t.count}, ${t.competition})`)
-    .join(", ");
+    .map((t) => t.label);
+  const gaps = clusters.themes
+    .filter((t) => t.competition === "Low")
+    .slice(0, 4)
+    .map((t) => t.label);
 
   return {
-    market_meta: topThemes
-      ? `Active Solana themes right now: ${topThemes}.`
-      : "Limited cluster data collected in the last 24h.",
+    saturated: saturated.length ? saturated : ["Dogs", "Cats", "AI Agents"],
+    fresh_gaps: gaps.length ? gaps : ["Weird news memes", "Absurd objects"],
     ideas: headlines.slice(0, 3).map((h, i) => ({
-      name: `TrendSpark ${i + 1}`,
       ticker: `$IDEA${i + 1}`,
-      source_name: h.source,
-      source_title: h.title,
+      name: h.title.split(/\s+/).slice(0, 2).join(" "),
+      source_label: h.title,
       source_url: h.link,
-      trend_summary: h.title,
-      meme_hook:
-        "Original parody angle based on this headline — keep it playful and avoid copying any brand or celebrity.",
-      market_fit: "Fresh gap (verify competition before launching)",
-      scores: {
-        shareability: 3,
-        originality: 4,
-        freshness: 4,
-        community: 3,
-        risk: 2,
-      },
-      x_draft:
-        "Just an original meme/community experiment inspired by today's internet chatter. No promises, no utility hype — just vibes.",
+      tweet_url: "",
+      why: `Fresh 24h headline from ${h.source}. Verify ticker availability first.`,
+      competition: "Low",
+      description: `A meme/community coin inspired by today's headline. Pure internet humor, no utility or profit claims.`,
+      logo_prompt: `Simple bold cartoon mascot icon representing "${h.title.split(/\s+/).slice(0, 3).join(" ")}", flat vector meme style, clean solid background, 1:1 square, no text, no logos`,
+      x_bio: `just a meme from today's timeline.`,
+      launch_post: `saw the news.\nmade the meme.\n$IDEA${i + 1}`,
     })),
   };
 }
@@ -333,18 +329,18 @@ async function generateIdeasWithGroq(headlines, xBuzz, clusters) {
     ? clusters.hotWords.map((w) => `${w.word} (${w.count})`).join(", ")
     : "None";
 
-  const prompt = `You are a careful meme-coin trend researcher and original concept strategist.
-Analyze the REAL 24-hour data below and suggest 3 HIGH-QUALITY, ORIGINAL meme-coin concepts that genuinely fit internet meme culture and current market trends.
+  const prompt = `You are a sharp, meme-native Crypto Twitter (CT) trend scout building complete ready-to-review coin launch kits.
+Analyze the REAL 24-hour data below and pitch 3 HYPER-SPECIFIC, ORIGINAL meme-coin launch kits.
 
-RULES:
-- Quality over quantity: only choose funny, relatable, shareable trends where an original meme coin genuinely makes sense. Skip tragic news, violence, politics/lawsuits, or dry corporate headlines.
-- NEVER copy any celebrity name, brand trademark, copyrighted character, or existing token identity. Always create an ORIGINAL meme twist.
-- NEVER promise viral success, price pumps, or "100x". Clearly treat tickers as unverified ideas.
-- Use ONLY the provided sources for source_title, source_url, and source_name. Never invent URLs or facts.
-- Risk score: 1 = very safe original meme, 5 = high legal/copycat/reputation risk. Keep risk low when possible.
-- Keep wording concise, punchy, and easy to read on a phone.
+STRICT RULES:
+1. NO GENERIC AI FLUFF: Ban PawPrints, $PAW, SquirrelSquad, $SQUI, FestiveFlicks, $FFL, DogeCoin, MoonCat. No corny phrases ("digital confetti", "community fun", "#MemeCoin").
+2. ANCHOR TO REAL SOURCES: Every idea MUST tie directly to a specific weird phrase, joke, object, or animal in the provided News headlines or X posts below.
+3. COPY EXACT URLS ONLY: Put the exact news URL in source_url (if from News) and the exact tweet URL in tweet_url (if present in input). If missing, leave it "". NEVER invent URLs.
+4. COMPLETE LAUNCH KIT: Give a ready-to-paste Pump.fun description (honest, funny, 1-2 short lines, no profit/utility promises), a clean 1:1 original logo prompt (no celebrities/brands/text), a 1-line X bio, and a 2-4 line deadpan lowercase launch post ending with $TICK.
+5. NO COPYCATS: Never copy a celebrity name, trademark/brand, or major existing token.
+6. Format tickers cleanly in uppercase starting with $ (e.g., $PORD, $DIDI, $2027).
 
-MARKET CLUSTERS (${clusters.totalSampled} Solana tokens/boosts sampled):
+LIVE MARKET CLUSTERS (${clusters.totalSampled} Solana tokens/boosts sampled):
 ${clusterBlock}
 Repeating words: ${hotWordsBlock}
 
@@ -356,25 +352,21 @@ ${xBlock}
 
 Return STRICT JSON ONLY with this exact schema:
 {
-  "market_meta": "2 concise sentences describing what themes are hot/saturated vs where fresh gaps exist right now.",
+  "saturated": ["Dogs", "Cats", "AI Agents"],
+  "fresh_gaps": ["Specific gap 1", "Specific gap 2", "Specific gap 3"],
   "ideas": [
     {
-      "name": "Original Concept Name",
       "ticker": "$TICK",
-      "source_name": "Exact source name from input",
-      "source_title": "Exact headline or buzz summary from input",
-      "source_url": "Exact URL from input or empty string",
-      "trend_summary": "1-2 short lines explaining why this is getting attention.",
-      "meme_hook": "1-2 short lines explaining the funny original meme angle.",
-      "market_fit": "Theme + Low/Medium/High competition",
-      "scores": {
-        "shareability": 4,
-        "originality": 5,
-        "freshness": 5,
-        "community": 4,
-        "risk": 1
-      },
-      "x_draft": "1 short, funny, honest X launch post clearly stating it is a meme/community project with no profit claims."
+      "name": "Short Punchy Name",
+      "source_label": "Exact X post snippet or news title from input",
+      "source_url": "Exact News URL from input or empty string",
+      "tweet_url": "Exact Tweet URL from input or empty string",
+      "why": "1 crisp line on why this trend works + competition note.",
+      "competition": "Low | Low-Medium | Medium | High",
+      "description": "1-2 short honest lines ready for Pump.fun coin description (no profit claims).",
+      "logo_prompt": "1 crisp AI image prompt for a clean 1:1 square original meme mascot icon, flat/bold style, solid background, no text.",
+      "x_bio": "1 short deadpan line for X account bio.",
+      "launch_post": "line 1\\nline 2\\n$TICK"
     }
   ]
 }`;
@@ -384,8 +376,8 @@ Return STRICT JSON ONLY with this exact schema:
       "https://api.groq.com/openai/v1/chat/completions",
       {
         model: DEFAULT_GROQ_MODEL,
-        temperature: 0.7,
-        max_tokens: 1800,
+        temperature: 0.75,
+        max_tokens: 2100,
         reasoning_effort: "low",
         messages: [
           {
@@ -421,64 +413,71 @@ Return STRICT JSON ONLY with this exact schema:
   return { parsed: buildFallbackJson(headlines, clusters), aiUsed: false };
 }
 
-function clampScore(v) {
-  const n = Math.round(Number(v));
-  if (!Number.isFinite(n)) return 3;
-  return Math.max(1, Math.min(5, n));
+function formatTicker(ticker) {
+  const clean = String(ticker || "$TBD")
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9$]/g, "");
+  if (!clean) return "$TBD";
+  return clean.startsWith("$") ? clean : `$${clean}`;
 }
 
 function formatIdeasHtml(report) {
   const lines = [];
-  lines.push(`<b>💡 MEME-COIN IDEA HUNTER (24h Scan)</b>`);
-  lines.push(`<i>Updated: ${escapeHtml(report.timestamp)} | ${escapeHtml(report.xNote)}</i>`);
+  const dateLabel = new Date().toLocaleDateString("en-GB", {
+    timeZone: "Asia/Karachi",
+    day: "2-digit",
+    month: "short",
+  });
+
+  lines.push(`<b>🔥 Meme Idea Hunter | ${escapeHtml(dateLabel)}</b>`);
+  lines.push("");
+  lines.push(`<b>Market Snapshot:</b>`);
+  lines.push(`- Saturated: ${escapeHtml((report.saturated || []).join(", ") || "None detected")}`);
+  lines.push(`- Fresh Gaps: ${escapeHtml((report.freshGaps || []).join(", ") || "Low-clutter news/X memes")}`);
   lines.push("");
 
-  if (report.marketMeta) {
-    lines.push(`<b>📊 Live Market Meta:</b>`);
-    lines.push(escapeHtml(report.marketMeta));
-    lines.push("");
-  }
+  report.ideas.slice(0, 3).forEach((idea, idx) => {
+    const ticker = formatTicker(idea.ticker);
+    const name = String(idea.name || "Untitled").trim();
+    const rawSource = String(idea.source_label || "24h Trend").trim().slice(0, 90);
+    const launchPost = String(idea.launch_post || "")
+      .replace(/\\n/g, "\n")
+      .trim();
 
-  if (report.clusters?.themes?.length) {
-    const themeSummary = report.clusters.themes
-      .slice(0, 4)
-      .map((t) => `${escapeHtml(t.label)} (${t.count})`)
-      .join(" · ");
-    lines.push(`<b>🔥 Active Clusters:</b> ${themeSummary}`);
-    lines.push("");
-  }
+    lines.push(`────────────────────`);
+    lines.push(`<b>${idx + 1}. ${escapeHtml(ticker)} — ${escapeHtml(name)}</b>`);
+    lines.push(`<b>Competition:</b> ${escapeHtml(idea.competition || "Low")}`);
 
-  report.ideas.slice(0, 4).forEach((idea, idx) => {
-    const s = idea.scores || {};
-    const sourceLabel = idea.source_url && /^https?:\/\//i.test(idea.source_url)
-      ? `<a href="${escapeHtml(idea.source_url)}">${escapeHtml(idea.source_name || "Source")}</a>`
-      : escapeHtml(idea.source_name || "24h Trend");
+    if (idea.source_url && /^https?:\/\//i.test(idea.source_url)) {
+      lines.push(`<b>News Link:</b> <a href="${escapeHtml(idea.source_url)}">${escapeHtml(rawSource)}</a>`);
+    } else {
+      lines.push(`<b>Source:</b> ${escapeHtml(rawSource)}`);
+    }
 
-    lines.push(`<b>━━━━━━━━━━━━━━</b>`);
-    lines.push(`<b>${idx + 1}. ${escapeHtml(idea.name || "Untitled")}</b>  <code>${escapeHtml(idea.ticker || "$TBD")}</code>`);
-    lines.push(`<i>(ticker availability verify karo)</i>`);
-    lines.push(`<b>Source:</b> ${sourceLabel}`);
-    if (idea.trend_summary) {
-      lines.push(`<b>Trend:</b> ${escapeHtml(idea.trend_summary)}`);
+    if (idea.tweet_url && /^https?:\/\//i.test(idea.tweet_url)) {
+      lines.push(`<b>Tweet Link:</b> <a href="${escapeHtml(idea.tweet_url)}">Open original X post</a>`);
     }
-    if (idea.meme_hook) {
-      lines.push(`<b>Meme Hook:</b> ${escapeHtml(idea.meme_hook)}`);
+
+    if (idea.why) {
+      lines.push(`<b>Why:</b> ${escapeHtml(idea.why)}`);
     }
-    if (idea.market_fit) {
-      lines.push(`<b>Market Fit:</b> ${escapeHtml(idea.market_fit)}`);
+    if (idea.description) {
+      lines.push(`<b>Description:</b> ${escapeHtml(idea.description)}`);
     }
-    lines.push(
-      `<b>Scores (1–5):</b> Share <b>${clampScore(s.shareability)}</b> | Orig <b>${clampScore(s.originality)}</b> | Fresh <b>${clampScore(s.freshness)}</b> | Comm <b>${clampScore(s.community)}</b> | Risk <b>${clampScore(s.risk)}</b>`
-    );
-    if (idea.x_draft) {
-      lines.push(`<b>X Draft:</b> <i>"${escapeHtml(idea.x_draft)}"</i>`);
+    if (idea.logo_prompt) {
+      lines.push(`<b>Logo Prompt:</b> <code>${escapeHtml(idea.logo_prompt)}</code>`);
+    }
+    if (idea.x_bio) {
+      lines.push(`<b>X Bio:</b> ${escapeHtml(idea.x_bio)}`);
+    }
+    if (launchPost) {
+      lines.push(`<b>Launch Post:</b>\n${escapeHtml(launchPost)}`);
     }
     lines.push("");
   });
 
-  lines.push(
-    `<i>⚠️ Research ideas only (100% read-only). No celebrity/brand copycats. No viral or profit guarantee.</i>`
-  );
+  lines.push(`<i>(${escapeHtml(report.xNote)} · verify ticker availability · 100% read-only research)</i>`);
 
   return lines.join("\n").slice(0, 3950);
 }
@@ -509,17 +508,10 @@ async function generateMemeIdeasReport({ forceRefresh = false } = {}) {
   );
 
   const report = {
-    timestamp: new Date().toLocaleString("en-GB", {
-      timeZone: "Asia/Karachi",
-      hour12: true,
-      day: "2-digit",
-      month: "short",
-      hour: "2-digit",
-      minute: "2-digit",
-    }) + " PKT",
     xNote: xBuzz.note,
     aiUsed,
-    marketMeta: parsed.market_meta || "",
+    saturated: Array.isArray(parsed.saturated) ? parsed.saturated : [],
+    freshGaps: Array.isArray(parsed.fresh_gaps) ? parsed.fresh_gaps : [],
     clusters,
     ideas: Array.isArray(parsed.ideas) ? parsed.ideas : [],
   };
