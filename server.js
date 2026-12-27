@@ -13,6 +13,8 @@ const updatePortfolio = require("./services/portfolioTracker");
 
 require("./config/db");
 require("./telegrambot");
+const { startPumpfunFeed } = require("./services/pumpfun");
+startPumpfunFeed();
 const app = express();
 
 /*
