@@ -10,6 +10,7 @@ const { countSmartWallet } = require("./smartWallet");
 const { checkRug } = require("./rugcheck");
 const { detectWhale } = require("./whale");
 const { alreadySent, saveSignal } = require("./signalTracker");
+const { getRecentPumpfunTokens } = require("./pumpfun");
 
 const MAX_PAIR_AGE_HOURS = Number(process.env.MAX_PAIR_AGE_HOURS || 6);
 const MIN_LIQUIDITY_USD = Number(process.env.MIN_LIQUIDITY_USD || 10000);
@@ -22,14 +23,23 @@ const ALERT_MIN_SCORE = Number(process.env.ALERT_MIN_SCORE || 70);
 
 async function scan() {
   const tokens = await getNewTokens();
+const pumpTokens = getRecentPumpfunTokens(25);
+const seenMints = new Set();
+const mergedTokens = [];
+for (const t of [...tokens, ...pumpTokens]) {
+const key = String(t?.tokenAddress || "").trim().toLowerCase();
+if (!key || seenMints.has(key)) continue;
+seenMints.add(key);
+mergedTokens.push(t);
+}
   let processed = 0;
   let buyCount = 0;
   let watchCount = 0;
   let avoidCount = 0;
 
-  console.log(`Token ditemukan: ${tokens.length}`);
+  console.log(`Token ditemukan: ${mergedTokens.length} (Dex: ${tokens.length}, Pump.fun WS: ${pumpTokens.length})`);
 
-  for (const token of tokens) {
+   for (const token of mergedTokens) {
     try {
       const pairs = await getPairData(token.tokenAddress);
 
