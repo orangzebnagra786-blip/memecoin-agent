@@ -166,11 +166,25 @@ async function fetchXBuzzForIdeas() {
     const items = Array.isArray(res.data?.data) ? res.data.data : [];
     const posts = items
       .slice(0, 6)
-      .map((t) => ({
-        text: String(t?.text || "").replace(/\s+/g, " ").trim().slice(0, 180),
-        createdAt: t?.created_at || t?.createdAt || "",
-        id: t?.id || "",
-      }))
+      .map((t) => {
+        const rawUrl = String(t?.url || t?.link || "").trim();
+        const username = String(t?.author?.username || t?.username || "").replace(/^@/, "");
+        const id = String(t?.id || t?.tweet_id || "").trim();
+        const xDomain = "https:" + "//x.com";
+        const url = /^https?:\/\//i.test(rawUrl)
+          ? rawUrl
+          : username && id
+            ? `${xDomain}/${username}/status/${id}`
+            : id
+              ? `${xDomain}/i/web/status/${id}`
+              : "";
+        return {
+          text: String(t?.text || "").replace(/\s+/g, " ").trim().slice(0, 200),
+          createdAt: t?.created_at || t?.createdAt || "",
+          id,
+          url,
+        };
+      })
       .filter((p) => p.text.length >= 20);
 
     return {
@@ -562,6 +576,8 @@ async function evaluateInstantCandidate(item, clusters) {
 
   const prompt = `You are a strict Crypto Twitter (CT) meme-coin trend filter.
 Decide if this SINGLE brand-new item is genuinely COIN-WORTHY (funny, visual, weird, highly shareable, and easy to turn into an ORIGINAL meme coin — NOT boring news, NOT tragic, NOT generic, NOT a celebrity/brand copycat).
+- Reject if it relies on a real celebrity name, sports team, politician, or copyrighted brand/trademark (e.g. Mike Tomlin, Harry Potter, Cowboys).
+- NEVER invent charity partnerships, donation claims, or third-party organizations (e.g. "donations to ..."). Pure original meme humor only.
 
 Item source: ${item.source}
 Text: ${item.title}
@@ -641,7 +657,9 @@ function formatInstantAlertHtml(idea) {
     `<b>${escapeHtml(ticker)} — ${escapeHtml(name)}</b>`,
     `<b>Competition:</b> ${escapeHtml(idea.competition || "Low")}`,
     idea.source_url && /^https?:\/\//i.test(idea.source_url)
-      ? `<b>News Link:</b> <a href="${escapeHtml(idea.source_url)}">${escapeHtml(rawSource)}</a>`
+      ? /^https?:\/\/(?:www\.)?(?:x\.com|twitter\.com)\//i.test(idea.source_url)
+        ? `<b>Tweet Link:</b> <a href="${escapeHtml(idea.source_url)}">Open original X post</a>\n<b>Original Post:</b> ${escapeHtml(rawSource)}`
+        : `<b>News Link:</b> <a href="${escapeHtml(idea.source_url)}">${escapeHtml(rawSource)}</a>`
       : `<b>Source:</b> ${escapeHtml(rawSource)}`,
     idea.why ? `<b>Why:</b> ${escapeHtml(idea.why)}` : "",
     idea.description ? `<b>Description:</b> ${escapeHtml(idea.description)}` : "",
@@ -740,7 +758,7 @@ function startIdeaAutoDigest(bot) {
       for (const hw of clusters.hotWords || []) {
         if (hw.count < 4) continue;
         const last = alertedHotWords.get(hw.word) || 0;
-        if (now - last < 60 * 60 * 1000) continue;
+        if (now - last < 6 * 60 * 60 * 1000) continue;
         alertedHotWords.set(hw.word, now);
 
         // Auto-verify spike on X/Twitter via XFlux (1 call, respects daily cap)
@@ -758,7 +776,7 @@ function startIdeaAutoDigest(bot) {
             const baseUrl = (process.env.XFLUX_BASE_URL || "https://www.xfluxapi.com/api/v1").trim().replace(/\/+$/, "");
             if (baseUrl) {
               const res = await axios.get(`${baseUrl}/search`, {
-                params: { q: hw.word, limit: 10 },
+                params: { q: `${hw.word} (meme OR coin OR solana)`, limit: 10 },
                 headers: { Authorization: `Bearer ${apiKey}` },
                 timeout: 12000,
               });
@@ -775,7 +793,17 @@ function startIdeaAutoDigest(bot) {
                 .slice(0, 2)
                 .map((t) => {
                   const text = String(t?.text || "").replace(/\s+/g, " ").trim().slice(0, 140);
-                  const url = String(t?.url || t?.link || "").trim();
+                  const rawUrl = String(t?.url || t?.link || "").trim();
+                  const username = String(t?.author?.username || t?.username || "").replace(/^@/, "");
+                  const id = String(t?.id || t?.tweet_id || "").trim();
+                  const xDomain = "https:" + "//x.com";
+                  const url = /^https?:\/\//i.test(rawUrl)
+                    ? rawUrl
+                    : username && id
+                      ? `${xDomain}/${username}/status/${id}`
+                      : id
+                        ? `${xDomain}/i/web/status/${id}`
+                        : "";
                   return /^https?:\/\//i.test(url)
                     ? `• ${escapeHtml(text)} (<a href="${escapeHtml(url)}">post</a>)`
                     : `• ${escapeHtml(text)}`;
