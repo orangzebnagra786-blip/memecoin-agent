@@ -134,7 +134,7 @@ async function fetchNewsHeadlines() {
   return headlines;
 }
 
-async function fetchXBuzzForIdeas() {
+async function fetchXBuzzForIdeas(clusters = null) {
   const apiKey = (process.env.XFLUX_API_KEY || "").trim();
   if (!apiKey || IDEA_XFLUX_DAILY_CAP <= 0) {
     return { posts: [], note: "News + Market mode (X API reserved for /xcheck)" };
@@ -159,7 +159,7 @@ async function fetchXBuzzForIdeas() {
   try {
     xfluxIdeaUsage.count += 1;
     const res = await axios.get(`${baseUrl}/search`, {
-      params: { q: "viral meme OR funny meme OR trending meme", limit: 10 },
+      params: { q: (() => { const hw = clusters && Array.isArray(clusters.hotWords) && clusters.hotWords[0]?.word; return hw ? `${hw} meme OR crypto meme OR viral meme` : "viral meme OR crypto meme OR trending meme"; })(), limit: 10 },
       headers: { Authorization: `Bearer ${apiKey}` },
       timeout: 12000,
     });
@@ -694,7 +694,7 @@ function startIdeaAutoDigest(bot) {
       // Poll XFlux on its own safe interval (~19 calls/day = ~570/mo, safe inside 1000/mo free tier)
       if (Date.now() - lastWatchXAt >= xIntervalMs) {
         lastWatchXAt = Date.now();
-        const xBuzz = await fetchXBuzzForIdeas();
+        const xClusters = await analyzeMarketClusters(); const xBuzz = await fetchXBuzzForIdeas(xClusters);
         for (const p of xBuzz.posts || []) {
           candidates.push({
             key: `x:${p.text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().slice(0, 80)}`,
