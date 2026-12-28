@@ -8,7 +8,7 @@ const AUTO_DIGEST_INTERVAL_MS =
   Math.max(1, Number(process.env.IDEA_DIGEST_HOURS || 24)) * 3600 * 1000;
 const IDEA_XFLUX_DAILY_CAP = Math.max(
   0,
-  Number(process.env.IDEA_XFLUX_DAILY_CAP || 2)
+  Number(process.env.IDEA_XFLUX_DAILY_CAP || 0)
 );
 
 const NEWS_FEEDS = [
@@ -137,7 +137,7 @@ async function fetchNewsHeadlines() {
 async function fetchXBuzzForIdeas() {
   const apiKey = (process.env.XFLUX_API_KEY || "").trim();
   if (!apiKey || IDEA_XFLUX_DAILY_CAP <= 0) {
-    return { posts: [], note: "XFlux skipped (not configured or cap 0)" };
+    return { posts: [], note: "News + Market mode (X API reserved for /xcheck)" };
   }
 
   const today = new Date().toISOString().slice(0, 10);
@@ -371,11 +371,17 @@ Return STRICT JSON ONLY with this exact schema:
   ]
 }`;
 
-  try {
-    const res = await axios.post(
-      "https://api.groq.com/openai/v1/chat/completions",
+  const modelsToTry = [DEFAULT_GROQ_MODEL];
+  if (DEFAULT_GROQ_MODEL !== "openai/gpt-oss-120b") {
+    modelsToTry.push("openai/gpt-oss-120b");
+  }
+
+  for (const model of modelsToTry) {
+    try {
+      const res = await axios.post(
+        "https://api.groq.com/openai/v1/chat/completions",
       {
-        model: DEFAULT_GROQ_MODEL,
+        model,
         temperature: 0.75,
         max_tokens: 3500,
         reasoning_effort: "low",
@@ -384,7 +390,7 @@ Return STRICT JSON ONLY with this exact schema:
           {
             role: "system",
             content:
-              "Return only valid JSON. Never include markdown outside JSON or invent URLs.",
+              "Return only valid JSON matching the exact schema. Zero markdown outside JSON, zero invented URLs, zero profit promises.",
           },
           { role: "user", content: prompt },
         ],
@@ -403,12 +409,12 @@ Return STRICT JSON ONLY with this exact schema:
     if (parsed && Array.isArray(parsed.ideas) && parsed.ideas.length) {
       return { parsed, aiUsed: true };
     }
-    console.warn("IdeaHunter Groq returned non-JSON or empty ideas, using fallback.");
-  } catch (err) {
-    console.warn(
-      "IdeaHunter Groq error:",
-      err.response?.status || err.message
-    );
+    console.warn(`IdeaHunter Groq (${model}) returned non-JSON or empty ideas.`);
+    } catch (err) {
+      const status = err.response?.status;
+      console.warn(`IdeaHunter Groq (${model}) error:`, status || err.message);
+      if (status !== 429) break;
+    }
   }
 
   return { parsed: buildFallbackJson(headlines, clusters), aiUsed: false };
