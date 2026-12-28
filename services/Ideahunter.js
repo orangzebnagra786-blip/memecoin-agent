@@ -694,6 +694,23 @@ function getSourceBadge(sourceName = "", sourceUrl = "") {
   return "🌐 WEB / NEWS";
 }
 
+function buildPostToXMarkup(tweetText, fallbackText = "") {
+  const raw = String(tweetText || fallbackText || "")
+    .replace(/<[^>]*>/g, "")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!raw) return undefined;
+  const maxLen = 270;
+  const clean = raw.length > maxLen ? raw.slice(0, maxLen - 3).trim() + "..." : raw;
+  const url = "https://twitter.com/intent/tweet?text=" + encodeURIComponent(clean);
+  return {
+    inline_keyboard: [[{ text: "🐦 Post to X", url }]],
+  };
+}
+
 function formatInstantAlertHtml(idea) {
   const ticker = formatTicker(idea.ticker);
   const name = String(idea.name || "Untitled").trim();
@@ -779,7 +796,9 @@ function startIdeaAutoDigest(bot) {
         const idea = await evaluateInstantCandidate(item, clusters);
         if (!idea) continue;
         lastInstantAlertAt = Date.now();
+        const replyMarkup = buildPostToXMarkup(idea.launch_post, formatTicker(idea.ticker) + " " + (idea.name || "") + " — " + (idea.why || idea.source_label || "Breaking meme trend"));
         await bot.sendMessage(chatId, formatInstantAlertHtml(idea), {
+          ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
           parse_mode: "HTML",
           disable_web_page_preview: true,
         });
@@ -828,16 +847,18 @@ function startIdeaAutoDigest(bot) {
         const chainBadge = tl.chain === "X Layer" ? "⚫ OKX · X Layer" : "🟣 SOLANA";
         const header = `<b>${chainBadge}</b>\n<b>🔥 HOT TWEET — ${tl.count} COINS LINKED</b>\n<b>Tweet Link:</b> <a href="${escapeHtml(tl.url)}">${escapeHtml(tl.url)}</a>`;
         if (idea) {
+          const hotIdeaMarkup = buildPostToXMarkup(idea.launch_post, formatTicker(idea.ticker) + " " + (idea.name || "") + " — " + tl.count + " coins linked to " + tl.url);
           await bot.sendMessage(
             chatId,
             `${header}\n\n${formatInstantAlertHtml(idea)}`,
-            { parse_mode: "HTML", disable_web_page_preview: true }
+            { parse_mode: "HTML", disable_web_page_preview: true, ...(hotIdeaMarkup ? { reply_markup: hotIdeaMarkup } : {}) }
           );
         } else {
+          const hotLinkMarkup = buildPostToXMarkup("", "Hot tweet alert: " + tl.count + " " + (tl.chain === "X Layer" ? "X Layer" : "Solana") + " coins linked to " + tl.url);
           await bot.sendMessage(
             chatId,
             `${header}\n<i>(Active multi-coin X link detected on DexScreener — verify original post before launching)</i>`,
-            { parse_mode: "HTML", disable_web_page_preview: true }
+            { parse_mode: "HTML", disable_web_page_preview: true, ...(hotLinkMarkup ? { reply_markup: hotLinkMarkup } : {}) }
           );
         }
         console.log(`🔥 Hot multi-coin X link alert: ${tl.url} (${tl.count})`);
@@ -910,7 +931,7 @@ function startIdeaAutoDigest(bot) {
         await bot.sendMessage(
           chatId,
           `<b>📈 LIVE MARKET TREND SPIKE</b>\nKeyword: <b>${escapeHtml(hw.word.toUpperCase())}</b>\nMentions (24h Solana): <b>${hw.count}</b>\n<b>X Check:</b> ${xStatus}${xPreview}\n<i>(Verify original source & brand risk before launching)</i>`,
-          { parse_mode: "HTML", disable_web_page_preview: true }
+          { parse_mode: "HTML", disable_web_page_preview: true, ...(() => { const rm = buildPostToXMarkup("", "Trending meme keyword: " + hw.word.toUpperCase() + " (" + hw.count + " mentions in 24h) — " + xStatus); return rm ? { reply_markup: rm } : {}; })() }
         );
         console.log(`📈 Market trend spike alert: ${hw.word} (${hw.count}) -> ${xStatus}`);
         break;
