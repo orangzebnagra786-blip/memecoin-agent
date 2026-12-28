@@ -671,7 +671,7 @@ Return STRICT JSON ONLY:
       const parsed = extractJsonObject(res.data?.choices?.[0]?.message?.content || "");
       if (parsed && parsed.worthy === false) return null;
       if (parsed && parsed.worthy === true && parsed.ticker && parsed.name) {
-        return { ...parsed, source_label: item.title, source_url: item.link || "" };
+        return { ...parsed, source_name: item.source, source_label: item.title, source_url: item.link || "" };
       }
       return null;
     } catch (err) {
@@ -683,6 +683,17 @@ Return STRICT JSON ONLY:
   return null;
 }
 
+function getSourceBadge(sourceName = "", sourceUrl = "") {
+  const s = `${sourceName} ${sourceUrl}`.toLowerCase();
+  if (s.includes("xlayer") || s.includes("x layer")) return "⚫ OKX · X Layer";
+  if (s.includes("x.com") || s.includes("twitter.com") || s.includes("x/twitter")) return "🐦 X / TWITTER";
+  if (s.includes("google news") || s.includes("news.google")) return "📰 GOOGLE NEWS";
+  if (s.includes("decrypt")) return "🗞️ DECRYPT";
+  if (s.includes("cointelegraph")) return "🗞️ COINTELEGRAPH";
+  if (s.includes("solana")) return "🟣 SOLANA";
+  return "🌐 WEB / NEWS";
+}
+
 function formatInstantAlertHtml(idea) {
   const ticker = formatTicker(idea.ticker);
   const name = String(idea.name || "Untitled").trim();
@@ -690,6 +701,7 @@ function formatInstantAlertHtml(idea) {
   const launchPost = String(idea.launch_post || "").replace(/\\n/g, "\n").trim();
 
   const lines = [
+    `<b>${getSourceBadge(idea.source_name, idea.source_url)}</b>`,
     `<b>⚡ INSTANT MEME ALERT</b>`,
     `<b>${escapeHtml(ticker)} — ${escapeHtml(name)}</b>`,
     `<b>Competition:</b> ${escapeHtml(idea.competition || "Low")}`,
@@ -813,7 +825,8 @@ function startIdeaAutoDigest(bot) {
           clusters
         );
 
-        const header = `<b>🔥 HOT TWEET [${escapeHtml(tl.chain || "Solana")}] — ${tl.count} COINS LINKED</b>\n<b>Tweet Link:</b> <a href="${escapeHtml(tl.url)}">${escapeHtml(tl.url)}</a>`;
+        const chainBadge = tl.chain === "X Layer" ? "⚫ OKX · X Layer" : "🟣 SOLANA";
+        const header = `<b>${chainBadge}</b>\n<b>🔥 HOT TWEET — ${tl.count} COINS LINKED</b>\n<b>Tweet Link:</b> <a href="${escapeHtml(tl.url)}">${escapeHtml(tl.url)}</a>`;
         if (idea) {
           await bot.sendMessage(
             chatId,
