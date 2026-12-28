@@ -64,7 +64,7 @@ const STOP_WORDS = new Set([
 let cachedReport = null;
 let cachedAt = 0;
 let autoDigestTimer = null;
-const xfluxIdeaUsage = { day: "", count: 0 };
+const xfluxIdeaUsage = { day: "", count: 0 }; let xfluxBackoffUntil = 0;
 
 const escapeHtml = (str) =>
   String(str || "")
@@ -145,7 +145,7 @@ async function fetchXBuzzForIdeas(clusters = null) {
     xfluxIdeaUsage.day = today;
     xfluxIdeaUsage.count = 0;
   }
-  if (xfluxIdeaUsage.count >= IDEA_XFLUX_DAILY_CAP) {
+  if (Date.now() < xfluxBackoffUntil) { return { posts: [], note: "X verify skipped (429 cooldown)" }; } if (xfluxIdeaUsage.count >= IDEA_XFLUX_DAILY_CAP) {
     return {
       posts: [],
       note: `XFlux daily idea cap reached (${xfluxIdeaUsage.count}/${IDEA_XFLUX_DAILY_CAP})`,
@@ -193,7 +193,7 @@ async function fetchXBuzzForIdeas(clusters = null) {
     };
   } catch (err) {
     const status = err.response?.status;
-    console.warn("IdeaHunter XFlux warning:", status || err.message);
+    const bodySnippet = (typeof err.response?.data === "string" ? err.response.data : JSON.stringify(err.response?.data || "")).replace(/\s+/g, " ").trim().slice(0, 160); console.warn("IdeaHunter XFlux warning:", status || err.message, bodySnippet ? "| " + bodySnippet : ""); if (status === 429) xfluxBackoffUntil = Date.now() + 30 * 60 * 1000;
     return {
       posts: [],
       note: `XFlux unavailable (${status ? `HTTP ${status}` : "network error"})`,
@@ -694,7 +694,7 @@ function getSourceBadge(sourceName = "", sourceUrl = "") {
   return "🌐 WEB / NEWS";
 }
 
-function buildPostToXMarkup(tweetText, fallbackText = "") {
+function extractTweetId(url = "") { const m = String(url || "").match(/\/status\/(\d+)/); return m ? m[1] : null; } function buildPostToXMarkup(tweetText, fallbackText = "", replyToTweetId = null) {
   const raw = String(tweetText || fallbackText || "")
     .replace(/<[^>]*>/g, "")
     .replace(/&amp;/g, "&")
@@ -707,7 +707,7 @@ function buildPostToXMarkup(tweetText, fallbackText = "") {
   const clean = raw.length > maxLen ? raw.slice(0, maxLen - 3).trim() + "..." : raw;
   const url = "https://twitter.com/intent/tweet?text=" + encodeURIComponent(clean);
   return {
-    inline_keyboard: [[{ text: "🐦 Post to X", url }]],
+    inline_keyboard: [(() => { const row = [{ text: "🐦 Post to X", url }]; const rid = String(replyToTweetId || "").trim(); if (/^\d+$/.test(rid)) { row.push({ text: "💬 Reply on X", url: "https://twitter.com/intent/tweet?in_reply_to=" + encodeURIComponent(rid) + "&text=" + encodeURIComponent(clean) }); } return row; })()],
   };
 }
 
@@ -750,7 +750,7 @@ function startIdeaAutoDigest(bot) {
   const runWatch = async () => {
     try {
       const headlines = await fetchNewsHeadlines();
-      const freshCutoffMs = Date.now() - 2 * 60 * 60 * 1000; const candidates = headlines.filter((h) => { if (!h.pubDate) return false; const ts = Date.parse(h.pubDate); return !isNaN(ts) && (Date.now() - ts <= 2 * 60 * 60 * 1000); }).map((h) => ({
+      const fetchedNewsCount = headlines.length; const freshCutoffMs = Date.now() - 6 * 60 * 60 * 1000; const freshNewsHeadlines = headlines.filter((h) => { if (!h.pubDate) return false; const ts = Date.parse(h.pubDate); return !isNaN(ts) && ts >= freshCutoffMs; }); const freshNewsCount = freshNewsHeadlines.length; const candidates = freshNewsHeadlines.map((h) => ({
         key: `news:${h.title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().slice(0, 80)}`,
         source: h.source,
         title: h.title,
@@ -788,15 +788,19 @@ function startIdeaAutoDigest(bot) {
         fresh.push(c);
       }
 
-      if (!fresh.length) return;
+      console.log("📰 News cycle:", { fetched: fetchedNewsCount, fresh: freshNewsCount, unseen: fresh.length }); if (!fresh.length) return;
       if (Date.now() - lastInstantAlertAt < cooldownMs) return;
 
       const clusters = await analyzeMarketClusters();
       for (const item of fresh.slice(0, 2)) {
-        const idea = await evaluateInstantCandidate(item, clusters);
-        if (!idea) continue;
+        let idea = null; try { idea = await evaluateInstantCandidate(item, clusters); } catch (aiErr) { console.warn("IdeaHunter AI error:", aiErr.message); }
+        if (!idea) { lastInstantAlertAt = Date.now(); const badge = getSourceBadge(item.source, item.link); const safeHeadline = escapeHtml(item.title); const linkLine = item.link && /^https?:\/\//i.test(item.link) ? "
+<b>Source Link:</b> <a href=\"" + escapeHtml(item.link) + "\">" + escapeHtml(item.source || "Open link") + "</a>" : ""; const fallbackMarkup = buildPostToXMarkup("", item.title + (item.link ? " " + item.link : ""), extractTweetId(item.link)); await bot.sendMessage(chatId, "<b>" + badge + "</b>
+<b>⚡ FRESH NEWS ALERT</b>
+<b>Headline:</b> " + safeHeadline + linkLine + "
+<i>(AI launch kit unavailable — quick alert sent)</i>", { ...(fallbackMarkup ? { reply_markup: fallbackMarkup } : {}), parse_mode: "HTML", disable_web_page_preview: true }); console.log("⚡ Fallback news alert sent: " + item.title.slice(0, 60)); break; }
         lastInstantAlertAt = Date.now();
-        const replyMarkup = buildPostToXMarkup(idea.launch_post, formatTicker(idea.ticker) + " " + (idea.name || "") + " — " + (idea.why || idea.source_label || "Breaking meme trend"));
+        const replyMarkup = buildPostToXMarkup(idea.launch_post, formatTicker(idea.ticker) + " " + (idea.name || "") + " — " + (idea.why || idea.source_label || "Breaking meme trend"), extractTweetId(idea.source_url || item.link));
         await bot.sendMessage(chatId, formatInstantAlertHtml(idea), {
           ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
           parse_mode: "HTML",
@@ -847,14 +851,14 @@ function startIdeaAutoDigest(bot) {
         const chainBadge = tl.chain === "X Layer" ? "⚫ OKX · X Layer" : "🟣 SOLANA";
         const header = `<b>${chainBadge}</b>\n<b>🔥 HOT TWEET — ${tl.count} COINS LINKED</b>\n<b>Tweet Link:</b> <a href="${escapeHtml(tl.url)}">${escapeHtml(tl.url)}</a>`;
         if (idea) {
-          const hotIdeaMarkup = buildPostToXMarkup(idea.launch_post, formatTicker(idea.ticker) + " " + (idea.name || "") + " — " + tl.count + " coins linked to " + tl.url);
+          const hotIdeaMarkup = buildPostToXMarkup(idea.launch_post, formatTicker(idea.ticker) + " " + (idea.name || "") + " — " + tl.count + " coins linked to " + tl.url, extractTweetId(tl.url));
           await bot.sendMessage(
             chatId,
             `${header}\n\n${formatInstantAlertHtml(idea)}`,
             { parse_mode: "HTML", disable_web_page_preview: true, ...(hotIdeaMarkup ? { reply_markup: hotIdeaMarkup } : {}) }
           );
         } else {
-          const hotLinkMarkup = buildPostToXMarkup("", "Hot tweet alert: " + tl.count + " " + (tl.chain === "X Layer" ? "X Layer" : "Solana") + " coins linked to " + tl.url);
+          const hotLinkMarkup = buildPostToXMarkup("", "Hot tweet alert: " + tl.count + " " + (tl.chain === "X Layer" ? "X Layer" : "Solana") + " coins linked to " + tl.url, extractTweetId(tl.url));
           await bot.sendMessage(
             chatId,
             `${header}\n<i>(Active multi-coin X link detected on DexScreener — verify original post before launching)</i>`,
@@ -879,7 +883,7 @@ function startIdeaAutoDigest(bot) {
           xfluxIdeaUsage.day = today;
           xfluxIdeaUsage.count = 0;
         }
-        if (apiKey && xfluxIdeaUsage.count < IDEA_XFLUX_DAILY_CAP) {
+        if (Date.now() < xfluxBackoffUntil) { xStatus = "X verify skipped (429 cooldown)"; } else if (apiKey && xfluxIdeaUsage.count < IDEA_XFLUX_DAILY_CAP) {
           try {
             xfluxIdeaUsage.count += 1;
             const baseUrl = (process.env.XFLUX_BASE_URL || "https://www.xfluxapi.com/api/v1").trim().replace(/\/+$/, "");
@@ -923,7 +927,7 @@ function startIdeaAutoDigest(bot) {
               xStatus = "Set XFLUX_BASE_URL or check /xcheck " + escapeHtml(hw.word);
             }
           } catch (xErr) {
-            xStatus = `X verify failed (${xErr.response?.status || "error"})`;
+            const xStatusNum = xErr.response?.status; const xBodySnippet = (typeof xErr.response?.data === "string" ? xErr.response.data : JSON.stringify(xErr.response?.data || "")).replace(/\s+/g, " ").trim().slice(0, 160); console.warn("IdeaHunter XFlux spike warning:", xStatusNum || xErr.message, xBodySnippet ? "| " + xBodySnippet : ""); if (xStatusNum === 429) xfluxBackoffUntil = Date.now() + 30 * 60 * 1000; xStatus = `X verify failed (${xStatusNum || "error"})`;
           }
         }
 
