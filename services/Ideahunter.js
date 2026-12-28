@@ -227,9 +227,10 @@ async function analyzeMarketClusters() {
     });
     const boosts = Array.isArray(res.data) ? res.data : [];
     for (const b of boosts) {
-      if (b.chainId !== "solana") continue;
+      if (b.chainId !== "solana" && b.chainId !== "xlayer") continue;
+      const chainTag = b.chainId === "xlayer" ? "X Layer" : "Solana";
       const desc = String(b.description || "").slice(0, 140);
-      if (desc) texts.push(desc); for (const l of Array.isArray(b.links) ? b.links : []) { const lUrl = String(l?.url || "").trim(); const lType = String(l?.type || "").toLowerCase(); if (lUrl && /^https?:\/\//i.test(lUrl) && (lType === "twitter" || /(?:x\.com|twitter\.com)\//i.test(lUrl))) { const normUrl = lUrl.split("?")[0].replace(/\/+$/, ""); const ex = twitterLinkMap.get(normUrl); if (ex) { ex.count += 1; if (!ex.tokenUrl && b.url) ex.tokenUrl = b.url; if (!ex.tokenAddress && b.tokenAddress) ex.tokenAddress = b.tokenAddress; } else { twitterLinkMap.set(normUrl, { url: normUrl, count: 1, tokenUrl: b.url || "", tokenAddress: b.tokenAddress || "" }); } } }
+      if (desc) texts.push(desc); for (const l of Array.isArray(b.links) ? b.links : []) { const lUrl = String(l?.url || "").trim(); const lType = String(l?.type || "").toLowerCase(); if (lUrl && /^https?:\/\//i.test(lUrl) && (lType === "twitter" || /(?:x\.com|twitter\.com)\//i.test(lUrl))) { const normUrl = lUrl.split("?")[0].replace(/\/+$/, ""); const ex = twitterLinkMap.get(normUrl); if (ex) { ex.count += 1; if (!ex.tokenUrl && b.url) ex.tokenUrl = b.url; if (!ex.tokenAddress && b.tokenAddress) ex.tokenAddress = b.tokenAddress; } else { twitterLinkMap.set(normUrl, { url: normUrl, count: 1, chain: chainTag, tokenUrl: b.url || "", tokenAddress: b.tokenAddress || "" }); } } }
       if (texts.length >= 180) break;
     }
   } catch (err) {
@@ -812,7 +813,7 @@ function startIdeaAutoDigest(bot) {
           clusters
         );
 
-        const header = `<b>🔥 HOT TWEET — ${tl.count} COINS LINKED</b>\n<b>Tweet Link:</b> <a href="${escapeHtml(tl.url)}">${escapeHtml(tl.url)}</a>`;
+        const header = `<b>🔥 HOT TWEET [${escapeHtml(tl.chain || "Solana")}] — ${tl.count} COINS LINKED</b>\n<b>Tweet Link:</b> <a href="${escapeHtml(tl.url)}">${escapeHtml(tl.url)}</a>`;
         if (idea) {
           await bot.sendMessage(
             chatId,
