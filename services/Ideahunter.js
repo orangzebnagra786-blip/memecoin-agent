@@ -564,6 +564,42 @@ function rememberSeen(key) {
   seenWatchItems.add(key);
 }
 
+async function initSeenTable() {
+  try {
+    await db.promise().query(`
+      CREATE TABLE IF NOT EXISTS idea_seen_items (
+        item_key VARCHAR(120) PRIMARY KEY,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+    const [rows] = await db.promise().query(`
+      SELECT item_key FROM idea_seen_items
+      WHERE created_at >= (NOW() - INTERVAL 48 HOUR)
+      LIMIT 1000
+    `);
+    for (const r of rows) {
+      if (r.item_key) seenWatchItems.add(r.item_key);
+    }
+    console.log(`🗄️ IdeaHunter loaded ${seenWatchItems.size} seen items from MySQL`);
+  } catch (err) {
+    console.warn("IdeaHunter initSeenTable warning:", err.message);
+  }
+}
+
+async function persistSeen(key) {
+  const cleanKey = String(key || "").slice(0, 120);
+  if (!cleanKey) return;
+  rememberSeen(cleanKey);
+  try {
+    await db.promise().query(
+      "INSERT IGNORE INTO idea_seen_items (item_key) VALUES (?)",
+      [cleanKey]
+    );
+  } catch (err) {
+    console.warn("IdeaHunter persistSeen warning:", err.message);
+  }
+}
+
 async function evaluateInstantCandidate(item, clusters) {
   const apiKey = (process.env.GROQ_API_KEY || "").trim();
   if (!apiKey) return null;
@@ -684,7 +720,7 @@ function startIdeaAutoDigest(bot) {
   const runWatch = async () => {
     try {
       const headlines = await fetchNewsHeadlines();
-      const freshCutoffMs = Date.now() - 2 * 60 * 60 * 1000; const candidates = headlines.filter((h) => { if (!h.pubDate) return true; const ts = Date.parse(h.pubDate); return Number.isNaN(ts) || ts >= freshCutoffMs; }).map((h) => ({
+      const freshCutoffMs = Date.now() - 2 * 60 * 60 * 1000; const candidates = headlines.filter((h) => { if (!h.pubDate) return false; const ts = Date.parse(h.pubDate); return !isNaN(ts) && (Date.now() - ts <= 2 * 60 * 60 * 1000); }).map((h) => ({
         key: `news:${h.title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().slice(0, 80)}`,
         source: h.source,
         title: h.title,
@@ -707,7 +743,7 @@ function startIdeaAutoDigest(bot) {
 
       // First run seeds seen list so old news doesn't spam Telegram on restart
       if (!watchBootstrapped) {
-        for (const c of candidates) rememberSeen(c.key);
+        for (const c of candidates) persistSeen(c.key);
         watchBootstrapped = true;
         console.log(`⚡ Instant Meme Watcher seeded (${seenWatchItems.size} items).`);
         return;
@@ -716,7 +752,7 @@ function startIdeaAutoDigest(bot) {
       const fresh = [];
       for (const c of candidates) {
         if (!c.key || seenWatchItems.has(c.key)) continue;
-        rememberSeen(c.key);
+        persistSeen(c.key);
         if (SKIP_NEWS_RE.test(c.title)) continue;
         if (!MEME_SIGNAL_RE.test(c.title)) continue;
         fresh.push(c);
@@ -742,6 +778,7 @@ function startIdeaAutoDigest(bot) {
     }
   };
 
+  initSeenTable();
   setTimeout(runWatch, 2 * 60 * 1000);
   watchTimer = setInterval(runWatch, watchMs);
   console.log(
@@ -760,9 +797,11 @@ function startIdeaAutoDigest(bot) {
       // Alert when multiple live Solana coins launch off the EXACT SAME X/Twitter link
       for (const tl of clusters.topTwitterLinks || []) {
         if (!tl.url || tl.count < 2) continue;
+        if (seenWatchItems.has(`link:${tl.url}`)) continue;
         const lastLinkAt = alertedHotLinks.get(tl.url) || 0;
         if (now - lastLinkAt < 2 * 60 * 60 * 1000) continue;
         alertedHotLinks.set(tl.url, now);
+        persistSeen(`link:${tl.url}`);
 
         const idea = await evaluateInstantCandidate(
           {
