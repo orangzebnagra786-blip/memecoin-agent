@@ -8,7 +8,7 @@ const AUTO_DIGEST_INTERVAL_MS =
   Math.max(1, Number(process.env.IDEA_DIGEST_HOURS || 24)) * 3600 * 1000;
 const IDEA_XFLUX_DAILY_CAP = Math.max(
   0,
-  Number(process.env.IDEA_XFLUX_DAILY_CAP || 300)
+  Number(process.env.IDEA_XFLUX_DAILY_CAP || 60)
 );
 
 const NEWS_FEEDS = [
@@ -660,7 +660,7 @@ function startIdeaAutoDigest(bot) {
   if (!enabled || !chatId || watchTimer) return;
 
   const watchMs = Math.max(3, Number(process.env.IDEA_WATCH_MINUTES || 5)) * 60 * 1000;
-  const xIntervalMs = Math.max(5, Number(process.env.IDEA_XFLUX_INTERVAL_MINUTES || 5)) * 60 * 1000;
+  const xIntervalMs = Math.max(10, Number(process.env.IDEA_XFLUX_INTERVAL_MINUTES || 25)) * 60 * 1000;
   const cooldownMs = Math.max(5, Number(process.env.IDEA_ALERT_COOLDOWN_MINUTES || 10)) * 60 * 1000;
 
   const runWatch = async () => {
@@ -729,6 +729,34 @@ function startIdeaAutoDigest(bot) {
   console.log(
     `⚡ Instant Meme Watcher enabled (news every ${Math.round(watchMs / 60000)}m, X every ${Math.round(xIntervalMs / 60000)}m)`
   );
+  const alertedHotWords = new Map();
+  let marketTimerRunning = false;
+  setInterval(async () => {
+    if (marketTimerRunning) return;
+    marketTimerRunning = true;
+    try {
+      const clusters = await analyzeMarketClusters();
+      const now = Date.now();
+      for (const hw of clusters.hotWords || []) {
+        if (hw.count < 4) continue;
+        const last = alertedHotWords.get(hw.word) || 0;
+        if (now - last < 60 * 60 * 1000) continue;
+        alertedHotWords.set(hw.word, now);
+        await bot.sendMessage(
+          chatId,
+          `<b>📈 LIVE MARKET TREND SPIKE</b>\nKeyword: <b>${escapeHtml(hw.word.toUpperCase())}</b>\nMentions (24h Solana): <b>${hw.count}</b>\n<i>(Verify if fresh meta or saturated before launching)</i>`,
+          { parse_mode: "HTML", disable_web_page_preview: true }
+        );
+        console.log(`📈 Market trend spike alert: ${hw.word} (${hw.count})`);
+        break;
+      }
+    } catch (err) {
+      console.warn("IdeaHunter 1m market scan warning:", err.message);
+    } finally {
+      marketTimerRunning = false;
+    }
+  }, 60 * 1000);
+  console.log("📈 Live Market Trend Scanner enabled (every 1m)");
 }
 
 module.exports = {
