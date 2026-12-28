@@ -435,84 +435,13 @@ bot.onText(/\/news/, async (msg) => {
 const xfluxCache = new Map();
 const xfluxDailyUsage = { day: "", count: 0 };
 
-bot.onText(/\/xcheck(?:\s+(.+))?/, async (msg, match) => {
+bot.onText(/\/xcheck(?:\s+(.+))?/, async (msg) => {
   const chatId = msg.chat.id;
   if (!isAllowedChat(chatId)) return;
-
-  const query = (match && match[1] ? match[1] : "").trim().slice(0, 60);
-  if (!query) {
-    return bot.sendMessage(chatId, "Usage: /xcheck solana");
-  }
-
-  const apiKey = (process.env.XFLUX_API_KEY || "").trim();
-  if (!apiKey) {
-    return bot.sendMessage(
-      chatId,
-      "XFlux API is not configured yet. Add XFLUX_API_KEY in Railway Variables for memecoin-agent to enable /xcheck."
-    );
-  }
-
-  const cacheKey = query.toLowerCase();
-  const cached = xfluxCache.get(cacheKey);
-  if (cached && cached.expiresAt > Date.now()) {
-    return bot.sendMessage(chatId, `${cached.html}\n<i>(cached)</i>`, {
-      parse_mode: "HTML",
-      disable_web_page_preview: true,
-    });
-  }
-
-  const today = new Date().toISOString().slice(0, 10);
-  if (xfluxDailyUsage.day !== today) {
-    xfluxDailyUsage.day = today;
-    xfluxDailyUsage.count = 0;
-  }
-  const dailyCap = Math.max(0, Number(process.env.XFLUX_DAILY_CAP || 10));
-  if (dailyCap === 0 || xfluxDailyUsage.count >= dailyCap) {
-    return bot.sendMessage(
-      chatId,
-      `XFlux daily limit reached (${xfluxDailyUsage.count}/${dailyCap} today).`
-    );
-  }
-
-  const baseUrl = (process.env.XFLUX_BASE_URL || "https://www.xfluxapi.com/api/v1")
-    .trim()
-    .replace(/\/+$/, "");
-  const limit = 10;
-
-  try {
-    xfluxDailyUsage.count += 1;
-    const res = await axios.get(`${baseUrl}/search`, {
-      params: { q: query, limit },
-      headers: { Authorization: `Bearer ${apiKey}` },
-      timeout: 12000,
-    });
-
-    const items = Array.isArray(res.data?.data) ? res.data.data : [];
-    const countLabel = items.length >= limit ? `${items.length}+` : String(items.length);
-    const tweets = items
-      .slice(0, 3)
-      .map((t) => String(t?.text || "").trim().slice(0, 160))
-      .filter(Boolean);
-
-    const previewText = tweets.length
-      ? tweets.map((t, i) => `${i + 1}. ${escapeHtml(t)}`).join("\n\n")
-      : "No recent posts found.";
-
-    const html = `<b>🔎 X/Twitter Buzz: ${escapeHtml(query)}</b>\nMatches: <b>${countLabel}</b> (${xfluxDailyUsage.count}/${dailyCap} today)\n\n${previewText}`;
-    xfluxCache.set(cacheKey, { html, expiresAt: Date.now() + 3600 * 1000 });
-
-    await bot.sendMessage(chatId, html, {
-      parse_mode: "HTML",
-      disable_web_page_preview: true,
-    });
-  } catch (err) {
-    const status = err.response?.status;
-    console.error("XFlux /xcheck error:", status || err.message);
-    await bot.sendMessage(
-      chatId,
-      `Could not complete X/Twitter check (${status ? `HTTP ${status}` : "network error"}).`
-    );
-  }
+  return bot.sendMessage(
+    chatId,
+    "🔒 X/Twitter API key is reserved exclusively for /ideas (Idea Hunter, 1 call/day) to save your free quota."
+  );
 });
 // --- /ideas [fresh] (24h Viral Trend & Market Meta -> Original Meme-Coin Ideas) ---
 bot.onText(/\/ideas(?:\s+(fresh))?/i, async (msg, match) => {
