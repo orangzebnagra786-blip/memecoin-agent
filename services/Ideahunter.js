@@ -742,12 +742,61 @@ function startIdeaAutoDigest(bot) {
         const last = alertedHotWords.get(hw.word) || 0;
         if (now - last < 60 * 60 * 1000) continue;
         alertedHotWords.set(hw.word, now);
+
+        // Auto-verify spike on X/Twitter via XFlux (1 call, respects daily cap)
+        let xStatus = "X check skipped";
+        let xPreview = "";
+        const apiKey = (process.env.XFLUX_API_KEY || "").trim();
+        const today = new Date().toISOString().slice(0, 10);
+        if (xfluxIdeaUsage.day !== today) {
+          xfluxIdeaUsage.day = today;
+          xfluxIdeaUsage.count = 0;
+        }
+        if (apiKey && xfluxIdeaUsage.count < IDEA_XFLUX_DAILY_CAP) {
+          try {
+            xfluxIdeaUsage.count += 1;
+            const baseUrl = (process.env.XFLUX_BASE_URL || "").trim().replace(/\/+$/, "");
+            if (baseUrl) {
+              const res = await axios.get(`${baseUrl}/search`, {
+                params: { q: hw.word, limit: 10 },
+                headers: { Authorization: `Bearer ${apiKey}` },
+                timeout: 12000,
+              });
+              const items = Array.isArray(res.data?.data) ? res.data.data : [];
+              const countLabel = items.length >= 10 ? "10+" : String(items.length);
+              const verdict =
+                items.length >= 5
+                  ? "REAL X BUZZ"
+                  : items.length >= 1
+                    ? "LIGHT X BUZZ"
+                    : "NO X BUZZ (possible coin spam)";
+              xStatus = `${verdict} (${countLabel} posts)`;
+              const topPosts = items
+                .slice(0, 2)
+                .map((t) => {
+                  const text = String(t?.text || "").replace(/\s+/g, " ").trim().slice(0, 140);
+                  const url = String(t?.url || t?.link || "").trim();
+                  return /^https?:\/\//i.test(url)
+                    ? `• ${escapeHtml(text)} (<a href="${escapeHtml(url)}">post</a>)`
+                    : `• ${escapeHtml(text)}`;
+                })
+                .filter(Boolean);
+              if (topPosts.length) xPreview = `\n<b>Top X Posts:</b>\n${topPosts.join("\n")}`;
+            } else {
+              xStatus = "Set XFLUX_BASE_URL or check /xcheck " + escapeHtml(hw.word);
+            }
+          } catch (xErr) {
+            xStatus = `X verify failed (${xErr.response?.status || "error"})`;
+          }
+        }
+
+
         await bot.sendMessage(
           chatId,
-          `<b>📈 LIVE MARKET TREND SPIKE</b>\nKeyword: <b>${escapeHtml(hw.word.toUpperCase())}</b>\nMentions (24h Solana): <b>${hw.count}</b>\n<i>(Verify if fresh meta or saturated before launching)</i>`,
+          `<b>📈 LIVE MARKET TREND SPIKE</b>\nKeyword: <b>${escapeHtml(hw.word.toUpperCase())}</b>\nMentions (24h Solana): <b>${hw.count}</b>\n<b>X Check:</b> ${xStatus}${xPreview}\n<i>(Verify original source & brand risk before launching)</i>`,
           { parse_mode: "HTML", disable_web_page_preview: true }
         );
-        console.log(`📈 Market trend spike alert: ${hw.word} (${hw.count})`);
+        console.log(`📈 Market trend spike alert: ${hw.word} (${hw.count}) -> ${xStatus}`);
         break;
       }
     } catch (err) {
