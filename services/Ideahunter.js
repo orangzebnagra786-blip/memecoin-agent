@@ -748,6 +748,7 @@ function startIdeaAutoDigest(bot) {
     `⚡ Instant Meme Watcher enabled (news every ${Math.round(watchMs / 60000)}m, X every ${Math.round(xIntervalMs / 60000)}m)`
   );
   const alertedHotWords = new Map();
+  const alertedHotLinks = new Map();
   let marketTimerRunning = false;
   setInterval(async () => {
     if (marketTimerRunning) return;
@@ -755,6 +756,40 @@ function startIdeaAutoDigest(bot) {
     try {
       const clusters = await analyzeMarketClusters();
       const now = Date.now();
+
+      // Alert when multiple live Solana coins launch off the EXACT SAME X/Twitter link
+      for (const tl of clusters.topTwitterLinks || []) {
+        if (!tl.url || tl.count < 2) continue;
+        const lastLinkAt = alertedHotLinks.get(tl.url) || 0;
+        if (now - lastLinkAt < 2 * 60 * 60 * 1000) continue;
+        alertedHotLinks.set(tl.url, now);
+
+        const idea = await evaluateInstantCandidate(
+          {
+            source: "Hot Coin X Link",
+            title: `${tl.count} Solana coins are currently linked to this X/Twitter post/account: ${tl.url}`,
+            link: tl.url,
+          },
+          clusters
+        );
+
+        const header = `<b>🔥 HOT TWEET — ${tl.count} COINS LINKED</b>\n<b>Tweet Link:</b> <a href="${escapeHtml(tl.url)}">${escapeHtml(tl.url)}</a>`;
+        if (idea) {
+          await bot.sendMessage(
+            chatId,
+            `${header}\n\n${formatInstantAlertHtml(idea)}`,
+            { parse_mode: "HTML", disable_web_page_preview: true }
+          );
+        } else {
+          await bot.sendMessage(
+            chatId,
+            `${header}\n<i>(Active multi-coin X link detected on DexScreener — verify original post before launching)</i>`,
+            { parse_mode: "HTML", disable_web_page_preview: true }
+          );
+        }
+        console.log(`🔥 Hot multi-coin X link alert: ${tl.url} (${tl.count})`);
+        break;
+      }
       for (const hw of clusters.hotWords || []) {
         if (hw.count < 4) continue;
         const last = alertedHotWords.get(hw.word) || 0;
