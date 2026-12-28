@@ -8,7 +8,7 @@ const AUTO_DIGEST_INTERVAL_MS =
   Math.max(1, Number(process.env.IDEA_DIGEST_HOURS || 24)) * 3600 * 1000;
 const IDEA_XFLUX_DAILY_CAP = Math.max(
   0,
-  Number(process.env.IDEA_XFLUX_DAILY_CAP || 6)
+  Number(process.env.IDEA_XFLUX_DAILY_CAP || 20)
 );
 
 const NEWS_FEEDS = [
@@ -530,30 +530,204 @@ async function generateMemeIdeasReport({ forceRefresh = false } = {}) {
   return { html: report.html, fromCache: false, report };
 }
 
+const seenWatchItems = new Set();
+let watchTimer = null;
+let lastWatchXAt = 0;
+let lastInstantAlertAt = 0;
+let watchBootstrapped = false;
+
+const MEME_SIGNAL_RE =
+  /\b(viral|meme|memes|tiktok|trend|trending|internet|slang|weird|bizarre|funny|absurd|hilarious|mascot|dog|cat|frog|bird|camel|monkey|penguin|ai|bot|grok|sol|solana|memecoin|crypto|pump|launch|parody|brainrot|npc)\b/i;
+
+const SKIP_NEWS_RE =
+  /\b(murder|killed|shooting|death|dead|suicide|earthquake|flood|hurricane|wildfire|lawsuit|indicted|prison|arrest|sec filing|earnings|quarterly|mortgage|inflation|recession|obituary)\b/i;
+
+function rememberSeen(key) {
+  if (seenWatchItems.size > 500) {
+    const first = seenWatchItems.values().next().value;
+    if (first) seenWatchItems.delete(first);
+  }
+  seenWatchItems.add(key);
+}
+
+async function evaluateInstantCandidate(item, clusters) {
+  const apiKey = (process.env.GROQ_API_KEY || "").trim();
+  if (!apiKey) return null;
+
+  const saturated = (clusters.themes || [])
+    .filter((t) => t.competition === "High" || t.count >= 4)
+    .slice(0, 3)
+    .map((t) => t.label)
+    .join(", ") || "Dogs, Cats, AI Agents";
+
+  const prompt = `You are a strict Crypto Twitter (CT) meme-coin trend filter.
+Decide if this SINGLE brand-new item is genuinely COIN-WORTHY (funny, visual, weird, highly shareable, and easy to turn into an ORIGINAL meme coin — NOT boring news, NOT tragic, NOT generic, NOT a celebrity/brand copycat).
+
+Item source: ${item.source}
+Text: ${item.title}
+URL: ${item.link || ""}
+Currently saturated Solana themes: ${saturated}
+
+Return STRICT JSON ONLY:
+- If NOT truly coin-worthy: {"worthy": false}
+- If genuinely coin-worthy:
+{
+  "worthy": true,
+  "ticker": "$TICK",
+  "name": "Short Punchy Name",
+  "why": "1 crisp line on why this is instant meme-worthy.",
+  "competition": "Low | Low-Medium | Medium | High",
+  "description": "1-2 short honest lines ready for Pump.fun (no profit claims).",
+  "logo_prompt": "1 crisp AI image prompt for a clean 1:1 square original meme mascot icon, bold vector style, solid background, no text.",
+  "x_bio": "1 short deadpan line for X bio.",
+  "launch_post": "line 1\\nline 2\\n$TICK"
+}`;
+
+  const modelsToTry = [DEFAULT_GROQ_MODEL];
+  if (DEFAULT_GROQ_MODEL !== "openai/gpt-oss-120b") {
+    modelsToTry.push("openai/gpt-oss-120b");
+  }
+
+  for (const model of modelsToTry) {
+    try {
+      const res = await axios.post(
+        "https://api.groq.com/openai/v1/chat/completions",
+        {
+          model,
+          temperature: 0.6,
+          max_tokens: 1400,
+          reasoning_effort: "low",
+          response_format: { type: "json_object" },
+          messages: [
+            {
+              role: "system",
+              content: "Return only valid JSON. Be strict: reject boring/generic news. Never invent URLs or promise profit.",
+            },
+            { role: "user", content: prompt },
+          ],
+        },
+        {
+          timeout: 20000,
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            "Content-Type": "application/json",
+          },
+        }
+      );
+
+      const parsed = extractJsonObject(res.data?.choices?.[0]?.message?.content || "");
+      if (parsed && parsed.worthy === false) return null;
+      if (parsed && parsed.worthy === true && parsed.ticker && parsed.name) {
+        return { ...parsed, source_label: item.title, source_url: item.link || "" };
+      }
+      return null;
+    } catch (err) {
+      const status = err.response?.status;
+      console.warn(`IdeaHunter instant Groq (${model}) error:`, status || err.message);
+      if (status !== 429) return null;
+    }
+  }
+  return null;
+}
+
+function formatInstantAlertHtml(idea) {
+  const ticker = formatTicker(idea.ticker);
+  const name = String(idea.name || "Untitled").trim();
+  const rawSource = String(idea.source_label || "Breaking Trend").trim().slice(0, 100);
+  const launchPost = String(idea.launch_post || "").replace(/\\n/g, "\n").trim();
+
+  const lines = [
+    `<b>⚡ INSTANT MEME ALERT</b>`,
+    `<b>${escapeHtml(ticker)} — ${escapeHtml(name)}</b>`,
+    `<b>Competition:</b> ${escapeHtml(idea.competition || "Low")}`,
+    idea.source_url && /^https?:\/\//i.test(idea.source_url)
+      ? `<b>News Link:</b> <a href="${escapeHtml(idea.source_url)}">${escapeHtml(rawSource)}</a>`
+      : `<b>Source:</b> ${escapeHtml(rawSource)}`,
+    idea.why ? `<b>Why:</b> ${escapeHtml(idea.why)}` : "",
+    idea.description ? `<b>Description:</b> ${escapeHtml(idea.description)}` : "",
+    idea.logo_prompt ? `<b>Logo Prompt:</b> <code>${escapeHtml(idea.logo_prompt)}</code>` : "",
+    idea.x_bio ? `<b>X Bio:</b> ${escapeHtml(idea.x_bio)}` : "",
+    launchPost ? `<b>Launch Post:</b>\n${escapeHtml(launchPost)}` : "",
+    `<i>(verify ticker availability · 100% read-only research)</i>`,
+  ].filter(Boolean);
+
+  return lines.join("\n").slice(0, 3950);
+}
+
 function startIdeaAutoDigest(bot) {
   const enabled = String(process.env.IDEA_AUTO_DIGEST || "true").toLowerCase() !== "false";
   const chatId = (process.env.TELEGRAM_CHAT_ID || "").trim();
+  if (!enabled || !chatId || watchTimer) return;
 
-  if (!enabled || !chatId || autoDigestTimer) return;
+  const watchMs = Math.max(5, Number(process.env.IDEA_WATCH_MINUTES || 15)) * 60 * 1000;
+  const xIntervalMs = Math.max(30, Number(process.env.IDEA_XFLUX_INTERVAL_MINUTES || 75)) * 60 * 1000;
+  const cooldownMs = Math.max(5, Number(process.env.IDEA_ALERT_COOLDOWN_MINUTES || 20)) * 60 * 1000;
 
-  const runDigest = async () => {
+  const runWatch = async () => {
     try {
-      const { html } = await generateMemeIdeasReport({ forceRefresh: true });
-      await bot.sendMessage(chatId, html, {
-        parse_mode: "HTML",
-        disable_web_page_preview: true,
-      });
-      console.log("💡 Daily Idea Hunter digest sent.");
+      const headlines = await fetchNewsHeadlines();
+      const candidates = headlines.map((h) => ({
+        key: `news:${h.title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().slice(0, 80)}`,
+        source: h.source,
+        title: h.title,
+        link: h.link || "",
+      }));
+
+      // Poll XFlux on its own safe interval (~19 calls/day = ~570/mo, safe inside 1000/mo free tier)
+      if (Date.now() - lastWatchXAt >= xIntervalMs) {
+        lastWatchXAt = Date.now();
+        const xBuzz = await fetchXBuzzForIdeas();
+        for (const p of xBuzz.posts || []) {
+          candidates.push({
+            key: `x:${p.text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().slice(0, 80)}`,
+            source: "X/Twitter",
+            title: p.text,
+            link: p.url || "",
+          });
+        }
+      }
+
+      // First run seeds seen list so old news doesn't spam Telegram on restart
+      if (!watchBootstrapped) {
+        for (const c of candidates) rememberSeen(c.key);
+        watchBootstrapped = true;
+        console.log(`⚡ Instant Meme Watcher seeded (${seenWatchItems.size} items).`);
+        return;
+      }
+
+      const fresh = [];
+      for (const c of candidates) {
+        if (!c.key || seenWatchItems.has(c.key)) continue;
+        rememberSeen(c.key);
+        if (SKIP_NEWS_RE.test(c.title)) continue;
+        if (!MEME_SIGNAL_RE.test(c.title)) continue;
+        fresh.push(c);
+      }
+
+      if (!fresh.length) return;
+      if (Date.now() - lastInstantAlertAt < cooldownMs) return;
+
+      const clusters = await analyzeMarketClusters();
+      for (const item of fresh.slice(0, 2)) {
+        const idea = await evaluateInstantCandidate(item, clusters);
+        if (!idea) continue;
+        lastInstantAlertAt = Date.now();
+        await bot.sendMessage(chatId, formatInstantAlertHtml(idea), {
+          parse_mode: "HTML",
+          disable_web_page_preview: true,
+        });
+        console.log(`⚡ Instant Meme Alert sent: ${idea.ticker}`);
+        break;
+      }
     } catch (err) {
-      console.error("IdeaHunter auto-digest error:", err.message);
+      console.error("IdeaHunter instant watch error:", err.message);
     }
   };
 
-  // First run after 10 minutes so startup stays light, then every IDEA_DIGEST_HOURS (default 24h)
-  setTimeout(runDigest, 10 * 60 * 1000);
-  autoDigestTimer = setInterval(runDigest, AUTO_DIGEST_INTERVAL_MS);
+  setTimeout(runWatch, 2 * 60 * 1000);
+  watchTimer = setInterval(runWatch, watchMs);
   console.log(
-    `💡 Idea Hunter auto-digest enabled (every ${Math.round(AUTO_DIGEST_INTERVAL_MS / 3600000)}h)`
+    `⚡ Instant Meme Watcher enabled (news every ${Math.round(watchMs / 60000)}m, X every ${Math.round(xIntervalMs / 60000)}m)`
   );
 }
 
