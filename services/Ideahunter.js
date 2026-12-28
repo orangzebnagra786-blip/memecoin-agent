@@ -193,7 +193,7 @@ async function analyzeMarketClusters() {
 
   try {
     const [rows] = await db.promise().query(`
-      SELECT symbol, name
+      SELECT symbol
       FROM tokens
       WHERE created_at >= (NOW() - INTERVAL 24 HOUR)
       ORDER BY created_at DESC
@@ -201,7 +201,7 @@ async function analyzeMarketClusters() {
     `);
     for (const r of rows) {
       if (r.symbol) sampleSymbols.push(String(r.symbol).trim());
-      texts.push(`${r.symbol || ""} ${r.name || ""}`.trim());
+      if (r.symbol) texts.push(String(r.symbol).trim());
     }
   } catch (err) {
     console.warn("IdeaHunter DB cluster warning:", err.message);
@@ -377,8 +377,9 @@ Return STRICT JSON ONLY with this exact schema:
       {
         model: DEFAULT_GROQ_MODEL,
         temperature: 0.75,
-        max_tokens: 2100,
+        max_tokens: 3500,
         reasoning_effort: "low",
+        response_format: { type: "json_object" },
         messages: [
           {
             role: "system",
