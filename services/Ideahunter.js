@@ -8,7 +8,7 @@ const AUTO_DIGEST_INTERVAL_MS =
   Math.max(1, Number(process.env.IDEA_DIGEST_HOURS || 24)) * 3600 * 1000;
 const IDEA_XFLUX_DAILY_CAP = Math.max(
   0,
-  Number(process.env.IDEA_XFLUX_DAILY_CAP || 0)
+  Number(process.env.IDEA_XFLUX_DAILY_CAP || 1)
 );
 
 const NEWS_FEEDS = [
