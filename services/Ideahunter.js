@@ -165,7 +165,7 @@ async function fetchXBuzzForIdeas() {
     });
     const items = Array.isArray(res.data?.data) ? res.data.data : [];
     const posts = items
-      .slice(0, 6)
+
       .map((t) => {
         const rawUrl = String(t?.url || t?.link || "").trim();
         const username = String(t?.author?.username || t?.username || "").replace(/^@/, "");
@@ -180,12 +180,12 @@ async function fetchXBuzzForIdeas() {
               : "";
         return {
           text: String(t?.text || "").replace(/\s+/g, " ").trim().slice(0, 200),
-          createdAt: t?.created_at || t?.createdAt || "",
+          createdAt: t?.created_at || t?.createdAt || "", ...((() => { const pm = t?.public_metrics || {}; const likes = Number(pm.like_count ?? t?.like_count ?? t?.likes ?? 0) || 0; const retweets = Number(pm.retweet_count ?? t?.retweet_count ?? t?.retweets ?? 0) || 0; const replies = Number(pm.reply_count ?? t?.reply_count ?? t?.replies ?? 0) || 0; const views = Number(pm.impression_count ?? t?.impression_count ?? t?.views ?? 0) || 0; const engagement = likes + retweets * 2 + replies * 2; const fmt = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1).replace(/\.0$/, "")}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1).replace(/\.0$/, "")}K` : String(n); const parts = []; if (likes > 0) parts.push(`${fmt(likes)} likes`); if (retweets > 0) parts.push(`${fmt(retweets)} RT`); if (replies > 0) parts.push(`${fmt(replies)} replies`); if (views > 0) parts.push(`${fmt(views)} views`); return { likes, retweets, replies, views, engagement, hasMetrics: likes > 0 || retweets > 0 || replies > 0 || views > 0, xStats: parts.join(" · ") }; })()),
           id,
           url,
         };
       })
-      .filter((p) => p.text.length >= 20);
+      .filter((p) => (p.hasMetrics ? p.text.length >= 25 : p.text.length >= 20)).sort((a, b) => b.engagement - a.engagement).slice(0, 6);
 
     return {
       posts,
@@ -203,7 +203,7 @@ async function fetchXBuzzForIdeas() {
 
 async function analyzeMarketClusters() {
   const texts = [];
-  const sampleSymbols = [];
+  const sampleSymbols = []; const twitterLinkMap = new Map();
 
   try {
     const [rows] = await db.promise().query(`
@@ -229,7 +229,7 @@ async function analyzeMarketClusters() {
     for (const b of boosts) {
       if (b.chainId !== "solana") continue;
       const desc = String(b.description || "").slice(0, 140);
-      if (desc) texts.push(desc);
+      if (desc) texts.push(desc); for (const l of Array.isArray(b.links) ? b.links : []) { const lUrl = String(l?.url || "").trim(); const lType = String(l?.type || "").toLowerCase(); if (lUrl && /^https?:\/\//i.test(lUrl) && (lType === "twitter" || /(?:x\.com|twitter\.com)\//i.test(lUrl))) { const normUrl = lUrl.split("?")[0].replace(/\/+$/, ""); const ex = twitterLinkMap.get(normUrl); if (ex) { ex.count += 1; if (!ex.tokenUrl && b.url) ex.tokenUrl = b.url; if (!ex.tokenAddress && b.tokenAddress) ex.tokenAddress = b.tokenAddress; } else { twitterLinkMap.set(normUrl, { url: normUrl, count: 1, tokenUrl: b.url || "", tokenAddress: b.tokenAddress || "" }); } } }
       if (texts.length >= 180) break;
     }
   } catch (err) {
@@ -269,7 +269,7 @@ async function analyzeMarketClusters() {
       ...t,
       competition: t.count >= 10 ? "High (saturated)" : t.count >= 4 ? "Medium (active)" : "Low (fresh gap)",
     })),
-    hotWords,
+    hotWords, topTwitterLinks: [...twitterLinkMap.values()].sort((a, b) => b.count - a.count).slice(0, 5),
   };
 }
 
@@ -577,12 +577,12 @@ async function evaluateInstantCandidate(item, clusters) {
   const prompt = `You are a strict Crypto Twitter (CT) meme-coin trend filter.
 Decide if this SINGLE brand-new item is genuinely COIN-WORTHY (funny, visual, weird, highly shareable, and easy to turn into an ORIGINAL meme coin — NOT boring news, NOT tragic, NOT generic, NOT a celebrity/brand copycat).
 - Accept ANY genuinely viral, funny, weird, absurd, international, Chinese, sports, culture, or internet meme moment that can inspire a meme coin (even if unrelated to crypto). If it mentions a known brand/person, simply mention the risk briefly in "why" instead of rejecting it.
-- NEVER invent charity partnerships, donation claims, or third-party organizations. Pure meme humor only.
+- Reject short, weak, generic, or low-effort 1-2 line tweets. Only mark worthy: true if the item is genuinely viral/high-engagement, culturally strong, and naturally correlates with active Solana meme meta. NEVER invent charity partnerships, donation claims, or third-party organizations. Pure meme humor only.
 
 Item source: ${item.source}
 Text: ${item.title}
 URL: ${item.link || ""}
-Currently saturated Solana themes: ${saturated}
+Currently saturated Solana themes: ${saturated} | Active X links with live Solana coins launching: ${(clusters.topTwitterLinks || []).slice(0, 5).map((l) => `${l.url}${l.count > 1 ? ` (${l.count}x)` : ""}${l.tokenAddress ? ` [${l.tokenAddress}]` : ""}`).join(", ") || "None"}
 
 Return STRICT JSON ONLY:
 - If NOT truly coin-worthy: {"worthy": false}
@@ -684,7 +684,7 @@ function startIdeaAutoDigest(bot) {
   const runWatch = async () => {
     try {
       const headlines = await fetchNewsHeadlines();
-      const candidates = headlines.map((h) => ({
+      const freshCutoffMs = Date.now() - 2 * 60 * 60 * 1000; const candidates = headlines.filter((h) => { if (!h.pubDate) return true; const ts = Date.parse(h.pubDate); return Number.isNaN(ts) || ts >= freshCutoffMs; }).map((h) => ({
         key: `news:${h.title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().slice(0, 80)}`,
         source: h.source,
         title: h.title,
@@ -758,7 +758,7 @@ function startIdeaAutoDigest(bot) {
       for (const hw of clusters.hotWords || []) {
         if (hw.count < 4) continue;
         const last = alertedHotWords.get(hw.word) || 0;
-        if (now - last < 25 * 60 * 1000) continue;
+        if (now - last < 2 * 60 * 60 * 1000) continue;
         alertedHotWords.set(hw.word, now);
 
         // Auto-verify spike on X/Twitter via XFlux (1 call, respects daily cap)
