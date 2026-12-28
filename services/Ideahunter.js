@@ -159,7 +159,7 @@ async function fetchXBuzzForIdeas() {
   try {
     xfluxIdeaUsage.count += 1;
     const res = await axios.get(`${baseUrl}/search`, {
-      params: { q: "viral meme OR solana meme", limit: 10 },
+      params: { q: "viral meme OR funny meme OR trending meme", limit: 10 },
       headers: { Authorization: `Bearer ${apiKey}` },
       timeout: 12000,
     });
@@ -576,8 +576,8 @@ async function evaluateInstantCandidate(item, clusters) {
 
   const prompt = `You are a strict Crypto Twitter (CT) meme-coin trend filter.
 Decide if this SINGLE brand-new item is genuinely COIN-WORTHY (funny, visual, weird, highly shareable, and easy to turn into an ORIGINAL meme coin — NOT boring news, NOT tragic, NOT generic, NOT a celebrity/brand copycat).
-- Reject if it relies on a real celebrity name, sports team, politician, or copyrighted brand/trademark (e.g. Mike Tomlin, Harry Potter, Cowboys).
-- NEVER invent charity partnerships, donation claims, or third-party organizations (e.g. "donations to ..."). Pure original meme humor only.
+- Accept ANY genuinely viral, funny, weird, absurd, international, Chinese, sports, culture, or internet meme moment that can inspire a meme coin (even if unrelated to crypto). If it mentions a known brand/person, simply mention the risk briefly in "why" instead of rejecting it.
+- NEVER invent charity partnerships, donation claims, or third-party organizations. Pure meme humor only.
 
 Item source: ${item.source}
 Text: ${item.title}
@@ -758,7 +758,7 @@ function startIdeaAutoDigest(bot) {
       for (const hw of clusters.hotWords || []) {
         if (hw.count < 4) continue;
         const last = alertedHotWords.get(hw.word) || 0;
-        if (now - last < 6 * 60 * 60 * 1000) continue;
+        if (now - last < 25 * 60 * 1000) continue;
         alertedHotWords.set(hw.word, now);
 
         // Auto-verify spike on X/Twitter via XFlux (1 call, respects daily cap)
