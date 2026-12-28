@@ -8,7 +8,7 @@ const AUTO_DIGEST_INTERVAL_MS =
   Math.max(1, Number(process.env.IDEA_DIGEST_HOURS || 24)) * 3600 * 1000;
 const IDEA_XFLUX_DAILY_CAP = Math.max(
   0,
-  Number(process.env.IDEA_XFLUX_DAILY_CAP || 20)
+  Number(process.env.IDEA_XFLUX_DAILY_CAP || 300)
 );
 
 const NEWS_FEEDS = [
@@ -659,9 +659,9 @@ function startIdeaAutoDigest(bot) {
   const chatId = (process.env.TELEGRAM_CHAT_ID || "").trim();
   if (!enabled || !chatId || watchTimer) return;
 
-  const watchMs = Math.max(5, Number(process.env.IDEA_WATCH_MINUTES || 15)) * 60 * 1000;
-  const xIntervalMs = Math.max(30, Number(process.env.IDEA_XFLUX_INTERVAL_MINUTES || 75)) * 60 * 1000;
-  const cooldownMs = Math.max(5, Number(process.env.IDEA_ALERT_COOLDOWN_MINUTES || 20)) * 60 * 1000;
+  const watchMs = Math.max(3, Number(process.env.IDEA_WATCH_MINUTES || 5)) * 60 * 1000;
+  const xIntervalMs = Math.max(5, Number(process.env.IDEA_XFLUX_INTERVAL_MINUTES || 5)) * 60 * 1000;
+  const cooldownMs = Math.max(5, Number(process.env.IDEA_ALERT_COOLDOWN_MINUTES || 10)) * 60 * 1000;
 
   const runWatch = async () => {
     try {
