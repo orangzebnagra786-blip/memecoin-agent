@@ -104,7 +104,7 @@ VALUES
 
         const milestone = getMilestone(gain);
 
-        if (milestone > 0 && milestone > (token.milestone_sent || 0)) {
+        if (process.env.ENABLE_MILESTONE_ALERTS === "true" && milestone > 0 && milestone > (token.milestone_sent || 0)) {
           await sendTelegram(
             `🏆 PORTFOLIO MILESTONE
 
