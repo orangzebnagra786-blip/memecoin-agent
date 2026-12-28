@@ -755,7 +755,7 @@ function startIdeaAutoDigest(bot) {
         if (apiKey && xfluxIdeaUsage.count < IDEA_XFLUX_DAILY_CAP) {
           try {
             xfluxIdeaUsage.count += 1;
-            const baseUrl = (process.env.XFLUX_BASE_URL || "").trim().replace(/\/+$/, "");
+            const baseUrl = (process.env.XFLUX_BASE_URL || "https://www.xfluxapi.com/api/v1").trim().replace(/\/+$/, "");
             if (baseUrl) {
               const res = await axios.get(`${baseUrl}/search`, {
                 params: { q: hw.word, limit: 10 },
