@@ -19,7 +19,7 @@ async function analyzeToken(token) {
 
         const prompt = `
 Anda adalah analis memecoin Solana profesional gunakan bahasa inggris.
-
+Write strictly in English only. Never mix in words from other languages.
 Rules Analisis:
 
 - Liquidity > 20,000 USD = Positif
