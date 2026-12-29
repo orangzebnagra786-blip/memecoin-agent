@@ -688,7 +688,7 @@ Return STRICT JSON ONLY:
   return null;
 }
 
-function getSourceBadge(sourceName = "", sourceUrl = "") {
+async function generateFunnyMemePost(topic, contextText, handles = []) { const apiKey = (process.env.GROQ_API_KEY || "").trim(); if (!apiKey) return null; const cleanHandles = Array.isArray(handles) ? [...new Set(handles.map((h) => String(h || "").trim()).filter((h) => /^@[A-Za-z0-9_]{2,15}$/.test(h)))].slice(0, 4) : []; const handlesLine = cleanHandles.length ? cleanHandles.join(", ") : "None provided"; const userPrompt = ["Topic: " + String(topic || "").slice(0, 200), "Context: " + String(contextText || "").slice(0, 600), "Available @handles: " + handlesLine, "Write one short, funny, original meme-style tweet and one witty reply. Zero #hashtags, zero coin-shilling, naturally tag 1-2 relevant @accounts when fitting."].join(" | "); const modelsToTry = [DEFAULT_GROQ_MODEL]; if (DEFAULT_GROQ_MODEL !== "openai/gpt-oss-120b") { modelsToTry.push("openai/gpt-oss-120b"); } for (const model of modelsToTry) { try { const res = await axios.post("https://api.groq.com/openai/v1/chat/completions", { model, temperature: 0.85, max_tokens: 450, reasoning_effort: "low", response_format: { type: "json_object" }, messages: [{ role: "system", content: "You write short, hilarious, relatable human Crypto Twitter meme posts and witty replies. Strictly English only. NO hashtags (#) ever. NEVER shill, promote, or tell anyone to buy any coin. Naturally tag 1-2 relevant accounts using @ from the provided handles or context when relevant. Return ONLY valid JSON: {\"tweet\":\"...\",\"reply\":\"...\"}" }, { role: "user", content: userPrompt }] }, { timeout: 20000, headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" } }); const parsed = extractJsonObject(res.data?.choices?.[0]?.message?.content || ""); if (parsed && typeof parsed.tweet === "string" && parsed.tweet.trim()) { const sanitize = (s) => String(s || "").replace(/#\w+/g, "").replace(/\s+/g, " ").trim(); const tweet = sanitize(parsed.tweet); const reply = sanitize(parsed.reply); if (tweet) return { tweet, reply }; } return null; } catch (err) { const status = err.response?.status; console.warn(`IdeaHunter funny meme Groq (${model}) error:`, status || err.message); if (status !== 429) return null; } } return null; } function getSourceBadge(sourceName = "", sourceUrl = "") {
   const s = `${sourceName} ${sourceUrl}`.toLowerCase();
   if (s.includes("xlayer") || s.includes("x layer")) return "⚫ OKX · X Layer";
   if (s.includes("x.com") || s.includes("twitter.com") || s.includes("x/twitter")) return "🐦 X / TWITTER";
@@ -799,8 +799,8 @@ function startIdeaAutoDigest(bot) {
       for (const c of candidates) {
         if (!c.key || seenWatchItems.has(c.key)) continue;
         persistSeen(c.key);
-        if (SKIP_NEWS_RE.test(c.title)) continue;
-        if (!MEME_SIGNAL_RE.test(c.title)) continue;
+        // all fresh news allowed (SKIP_NEWS_RE removed)
+        // all fresh news allowed (MEME_SIGNAL_RE removed)
         fresh.push(c);
       }
 
@@ -816,8 +816,11 @@ function startIdeaAutoDigest(bot) {
           const safeHeadline = escapeHtml(item.title || "Breaking meme trend");
           const safeLink = item.link && /^https?:\/\//i.test(item.link) ? item.link : "";
           const linkLine = safeLink ? `\n\n<a href="${safeLink}">Read Source ↗</a>` : "";
-          const fallbackMsg = `${badge}\n\n<b>${safeHeadline}</b>${linkLine}`;
-          const replyMarkup = buildPostToXMarkup("", (item.title ? item.title + " — curious if @solana trenches turn this into a narrative today." : "Another weird moment picking up traction on @solana today."), extractTweetId(safeLink), "This definitely has timeline energy — watching where it goes next.");
+          const aiFallbackMeme = await generateFunnyMemePost(item.title, (item.title || "") + " " + (item.source || ""), []); const fallbackPost = (aiFallbackMeme && aiFallbackMeme.tweet) ? aiFallbackMeme.tweet : (item.title ? item.title + " — curious if @solana trenches turn this into a narrative today." : "Another weird moment picking up traction on @solana today."); const fallbackReply = (aiFallbackMeme && aiFallbackMeme.reply) ? aiFallbackMeme.reply : "This definitely has timeline energy — watching where it goes next."; const fallbackMsg = `${badge}\n\n<b>${safeHeadline}</b>
+
+<b>😂 Ready Meme Post:</b>
+<code>${escapeHtml(fallbackPost)}</code>${linkLine}`;
+          const replyMarkup = buildPostToXMarkup(fallbackPost, "", extractTweetId(safeLink), fallbackReply);
           await bot.sendMessage(chatId, fallbackMsg, {
             parse_mode: "HTML",
             disable_web_page_preview: true,
@@ -902,7 +905,7 @@ function startIdeaAutoDigest(bot) {
 
         // Auto-verify spike on X/Twitter via XFlux (1 call, respects daily cap)
         let xStatus = "X check skipped";
-        let xPreview = "";
+        let xPreview = ""; let spikeItems = [];
         const apiKey = (process.env.XFLUX_API_KEY || "").trim();
         const today = new Date().toISOString().slice(0, 10);
         if (xfluxIdeaUsage.day !== today) {
@@ -920,7 +923,7 @@ function startIdeaAutoDigest(bot) {
                 timeout: 12000,
               });
               const rawItems = Array.isArray(res.data?.data) ? res.data.data : []; const kwLower = String(hw.word || "").toLowerCase(); const items = kwLower ? rawItems.filter((t) => String(t?.text || "").toLowerCase().includes(kwLower)) : rawItems;
-              const countLabel = items.length >= 10 ? "10+" : String(items.length);
+              spikeItems = items; const countLabel = items.length >= 10 ? "10+" : String(items.length);
               const verdict =
                 items.length >= 5
                   ? "REAL X BUZZ"
@@ -956,12 +959,15 @@ function startIdeaAutoDigest(bot) {
             const xStatusNum = xErr.response?.status; const xBodySnippet = (typeof xErr.response?.data === "string" ? xErr.response.data : JSON.stringify(xErr.response?.data || "")).replace(/\s+/g, " ").trim().slice(0, 160); console.warn("IdeaHunter XFlux spike warning:", xStatusNum || xErr.message, xBodySnippet ? "| " + xBodySnippet : ""); if (xStatusNum === 429) xfluxBackoffUntil = Date.now() + 30 * 60 * 1000; xStatus = `X verify failed (${xStatusNum || "error"})`;
           }
         }
-
+        const w = hw.word.toUpperCase(); const xContextText = [xPreview, ...spikeItems.slice(0, 4).map((t) => String(t?.text || ""))].join(" ").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim(); const foundHandles = [...new Set((xContextText.match(/@[A-Za-z0-9_]{2,15}/g) || []))].slice(0, 4); const spikeTemplates = [`Everyone suddenly has an opinion on ${w} today. Real runner or just timeline noise?`, `Saw ${w} pop up ${hw.count} times across @solana feeds in the last 24h. Keeping it on the watchlist.`, `Funny how fast the timeline latches onto ${w}. Half the game is just spotting the vibe early.`, `Not chasing anything blindly, just watching if ${w} actually holds attention past tonight.`, `Another day in the trenches, another ${w} wave. Checking @dexscreener before believing the hype.`, `${w} mentions are warming up fast. Worth watching the culture around it — not just the candles.`, `Feels like ${w} came out of nowhere on @solana today. Let's see if real volume shows up.`, `Quick gut check on ${w} — organic meme energy or a 2-hour meta?`]; const hashIdx = w.split("").reduce((acc, ch) => acc + ch.charCodeAt(0), 0) % spikeTemplates.length; let spikePost = spikeTemplates[hashIdx]; const spikeReplies = [`Wild how fast this one caught on today.`, `Watching to see if the vibe actually sticks.`, `Early attention is interesting — execution is everything though.`, `Fair take, curious how this plays out tonight.`]; let spikeReply = spikeReplies[hashIdx % spikeReplies.length]; const aiMeme = await generateFunnyMemePost(w, xContextText, foundHandles); if (aiMeme && aiMeme.tweet) { spikePost = aiMeme.tweet; spikeReply = aiMeme.reply || spikeReply; }
 
         await bot.sendMessage(
           chatId,
-          `<b>📈 LIVE MARKET TREND SPIKE</b>\nKeyword: <b>${escapeHtml(hw.word.toUpperCase())}</b>\nMentions (24h Solana): <b>${hw.count}</b>\n<b>X Check:</b> ${xStatus}${xPreview}\n<i>(Verify original source & brand risk before launching)</i>`,
-          { parse_mode: "HTML", disable_web_page_preview: true, ...(() => { const w = hw.word.toUpperCase(); const spikeTemplates = [`Everyone suddenly has an opinion on ${w} today. Real runner or just timeline noise?`, `Saw ${w} pop up ${hw.count} times across @solana feeds in the last 24h. Keeping it on the watchlist.`, `Funny how fast the timeline latches onto ${w}. Half the game is just spotting the vibe early.`, `Not chasing anything blindly, just watching if ${w} actually holds attention past tonight.`, `Another day in the trenches, another ${w} wave. Checking @dexscreener before believing the hype.`, `${w} mentions are warming up fast. Worth watching the culture around it — not just the candles.`, `Feels like ${w} came out of nowhere on @solana today. Let's see if real volume shows up.`, `Quick gut check on ${w} — organic meme energy or a 2-hour meta?`]; const hashIdx = w.split("").reduce((acc, ch) => acc + ch.charCodeAt(0), 0) % spikeTemplates.length; const spikePost = spikeTemplates[hashIdx]; const spikeReplies = [`Wild how fast this one caught on today.`, `Watching to see if the vibe actually sticks.`, `Early attention is interesting — execution is everything though.`, `Fair take, curious how this plays out tonight.`]; const spikeReply = spikeReplies[hashIdx % spikeReplies.length]; const rm = buildPostToXMarkup("", spikePost, null, spikeReply); return rm ? { reply_markup: rm } : {}; })() }
+          `<b>📈 LIVE MARKET TREND SPIKE</b>\nKeyword: <b>${escapeHtml(hw.word.toUpperCase())}</b>\nMentions (24h Solana): <b>${hw.count}</b>\n<b>X Check:</b> ${xStatus}${xPreview}\n
+<b>😂 Ready Meme Post:</b>
+<code>${escapeHtml(spikePost)}</code>
+<i>(Verify original source & brand risk before launching)</i>`,
+          { parse_mode: "HTML", disable_web_page_preview: true, ...(() => { const rm = buildPostToXMarkup(spikePost, "", null, spikeReply); return rm ? { reply_markup: rm } : {}; })() }
         );
         console.log(`📈 Market trend spike alert: ${hw.word} (${hw.count}) -> ${xStatus}`);
         break;
