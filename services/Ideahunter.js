@@ -163,8 +163,8 @@ async function fetchXBuzzForIdeas(clusters = null) {
       headers: { Authorization: `Bearer ${apiKey}` },
       timeout: 12000,
     });
-    const items = Array.isArray(res.data?.data) ? res.data.data : [];
-    const posts = items
+    const items = Array.isArray(res.data?.data) ? res.data.data : []; const viralItems = items.filter(isViralTweet).sort((a, b) => getTweetStats(b).score - getTweetStats(a).score); if (viralItems.length === 0) { console.log("X watcher: skipped low-engagement tweets (<" + IDEA_MIN_LIKES + " likes)"); return { posts: [], note: `XFlux live (0 viral posts, skipped low-engagement, ${xfluxIdeaUsage.count}/${IDEA_XFLUX_DAILY_CAP} today)` }; }
+    const posts = viralItems
 
       .map((t) => {
         const rawUrl = String(t?.url || t?.link || "").trim();
@@ -699,7 +699,7 @@ async function generateFunnyMemePost(topic, contextText, handles = []) { const a
   return "🌐 WEB / NEWS";
 }
 
-function extractTweetId(url = "") { const m = String(url || "").match(/\/status\/(\d+)/); return m ? m[1] : null; } function buildPostToXMarkup(tweetText, fallbackText = "", replyToTweetId = null, replyText = "") {
+function extractTweetId(url = "") { const m = String(url || "").match(/\/status\/(\d+)/); return m ? m[1] : null; } const IDEA_MIN_LIKES = Number(process.env.IDEA_MIN_LIKES || 50); const IDEA_MIN_RETWEETS = Number(process.env.IDEA_MIN_RETWEETS || 10); const IDEA_MIN_VIEWS = Number(process.env.IDEA_MIN_VIEWS || 5000); function getTweetStats(t) { const pm = t?.public_metrics || {}; const likes = Number(t?.like_count ?? t?.likes ?? t?.favorite_count ?? pm.like_count ?? 0) || 0; const retweets = Number(t?.retweet_count ?? t?.retweets ?? pm.retweet_count ?? 0) || 0; const replies = Number(t?.reply_count ?? t?.replies ?? pm.reply_count ?? 0) || 0; const views = Number(t?.view_count ?? t?.views ?? pm.impression_count ?? 0) || 0; return { likes, retweets, replies, views, score: likes + retweets * 2 + replies * 2 }; } function isViralTweet(t) { const s = getTweetStats(t); return s.likes >= IDEA_MIN_LIKES || s.retweets >= IDEA_MIN_RETWEETS || s.views >= IDEA_MIN_VIEWS; } function fmtShortNum(n) { if (n >= 1000000) return (n / 1000000).toFixed(1).replace(/\.0$/, "") + "M"; if (n >= 1000) return (n / 1000).toFixed(1).replace(/\.0$/, "") + "K"; return String(n); } function buildPostToXMarkup(tweetText, fallbackText = "", replyToTweetId = null, replyText = "") {
   const cleanText = (val) =>
     String(val || "")
       .replace(/<[^>]*>/g, "")
@@ -781,7 +781,7 @@ function startIdeaAutoDigest(bot) {
           candidates.push({
             key: `x:${p.text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().slice(0, 80)}`,
             source: "X/Twitter",
-            title: p.text,
+            title: p.xStats ? `${p.text} (${p.xStats})` : p.text,
             link: p.url || "",
           });
         }
@@ -923,15 +923,15 @@ function startIdeaAutoDigest(bot) {
                 timeout: 12000,
               });
               const rawItems = Array.isArray(res.data?.data) ? res.data.data : []; const kwLower = String(hw.word || "").toLowerCase(); const items = kwLower ? rawItems.filter((t) => String(t?.text || "").toLowerCase().includes(kwLower)) : rawItems;
-              spikeItems = items; const countLabel = items.length >= 10 ? "10+" : String(items.length);
+              spikeItems = [...items].sort((a, b) => getTweetStats(b).score - getTweetStats(a).score); const viralSpikeItems = spikeItems.filter(isViralTweet); spikeItems = viralSpikeItems; const countLabel = viralSpikeItems.length >= 10 ? "10+" : String(viralSpikeItems.length);
               const verdict =
-                items.length >= 5
+                viralSpikeItems.length >= 5
                   ? "REAL X BUZZ"
-                  : items.length >= 1
+                  : viralSpikeItems.length >= 1
                     ? "LIGHT X BUZZ"
                     : "NO X BUZZ (possible coin spam)";
-              xStatus = items.length >= 1 ? `${verdict} (${countLabel} posts)` : "NO MATCHING X BUZZ (unrelated results filtered)";
-              const topPosts = items
+              xStatus = viralSpikeItems.length >= 1 ? `${verdict} (${countLabel} posts)` : "NO VIRAL X BUZZ yet (skipped low-like posts)";
+              const topPosts = viralSpikeItems
                 .slice(0, 2)
                 .map((t) => {
                   const text = String(t?.text || "").replace(/\s+/g, " ").trim().slice(0, 140);
@@ -947,8 +947,8 @@ function startIdeaAutoDigest(bot) {
                         ? `${xDomain}/i/web/status/${id}`
                         : "";
                   return /^https?:\/\//i.test(url)
-                    ? `• ${escapeHtml(text)} (<a href="${escapeHtml(url)}">post</a>)`
-                    : `• ${escapeHtml(text)}`;
+                    ? `• (${fmtShortNum(getTweetStats(t).likes)} likes | ${fmtShortNum(getTweetStats(t).retweets)} RTs) ${escapeHtml(text)} (<a href="${escapeHtml(url)}">post</a>)`
+                    : `• (${fmtShortNum(getTweetStats(t).likes)} likes | ${fmtShortNum(getTweetStats(t).retweets)} RTs) ${escapeHtml(text)}`;
                 })
                 .filter(Boolean);
               if (topPosts.length) xPreview = `\n<b>Top X Posts:</b>\n${topPosts.join("\n")}`;
