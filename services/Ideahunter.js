@@ -919,7 +919,7 @@ function startIdeaAutoDigest(bot) {
                 headers: { Authorization: `Bearer ${apiKey}` },
                 timeout: 12000,
               });
-              const items = Array.isArray(res.data?.data) ? res.data.data : [];
+              const rawItems = Array.isArray(res.data?.data) ? res.data.data : []; const kwLower = String(hw.word || "").toLowerCase(); const items = kwLower ? rawItems.filter((t) => String(t?.text || "").toLowerCase().includes(kwLower)) : rawItems;
               const countLabel = items.length >= 10 ? "10+" : String(items.length);
               const verdict =
                 items.length >= 5
@@ -927,7 +927,7 @@ function startIdeaAutoDigest(bot) {
                   : items.length >= 1
                     ? "LIGHT X BUZZ"
                     : "NO X BUZZ (possible coin spam)";
-              xStatus = `${verdict} (${countLabel} posts)`;
+              xStatus = items.length >= 1 ? `${verdict} (${countLabel} posts)` : "NO MATCHING X BUZZ (unrelated results filtered)";
               const topPosts = items
                 .slice(0, 2)
                 .map((t) => {
@@ -961,7 +961,7 @@ function startIdeaAutoDigest(bot) {
         await bot.sendMessage(
           chatId,
           `<b>📈 LIVE MARKET TREND SPIKE</b>\nKeyword: <b>${escapeHtml(hw.word.toUpperCase())}</b>\nMentions (24h Solana): <b>${hw.count}</b>\n<b>X Check:</b> ${xStatus}${xPreview}\n<i>(Verify original source & brand risk before launching)</i>`,
-          { parse_mode: "HTML", disable_web_page_preview: true, ...(() => { const rm = buildPostToXMarkup("", hw.word.toUpperCase() + " is picking up real noise on @solana today. Early narrative or just a quick wave? Keeping an eye on @dexscreener.", null, "Hearing this name everywhere today — early narrative or just noise?"); return rm ? { reply_markup: rm } : {}; })() }
+          { parse_mode: "HTML", disable_web_page_preview: true, ...(() => { const w = hw.word.toUpperCase(); const spikeTemplates = [`Everyone suddenly has an opinion on ${w} today. Real runner or just timeline noise?`, `Saw ${w} pop up ${hw.count} times across @solana feeds in the last 24h. Keeping it on the watchlist.`, `Funny how fast the timeline latches onto ${w}. Half the game is just spotting the vibe early.`, `Not chasing anything blindly, just watching if ${w} actually holds attention past tonight.`, `Another day in the trenches, another ${w} wave. Checking @dexscreener before believing the hype.`, `${w} mentions are warming up fast. Worth watching the culture around it — not just the candles.`, `Feels like ${w} came out of nowhere on @solana today. Let's see if real volume shows up.`, `Quick gut check on ${w} — organic meme energy or a 2-hour meta?`]; const hashIdx = w.split("").reduce((acc, ch) => acc + ch.charCodeAt(0), 0) % spikeTemplates.length; const spikePost = spikeTemplates[hashIdx]; const spikeReplies = [`Wild how fast this one caught on today.`, `Watching to see if the vibe actually sticks.`, `Early attention is interesting — execution is everything though.`, `Fair take, curious how this plays out tonight.`]; const spikeReply = spikeReplies[hashIdx % spikeReplies.length]; const rm = buildPostToXMarkup("", spikePost, null, spikeReply); return rm ? { reply_markup: rm } : {}; })() }
         );
         console.log(`📈 Market trend spike alert: ${hw.word} (${hw.count}) -> ${xStatus}`);
         break;
