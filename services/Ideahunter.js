@@ -794,11 +794,21 @@ function startIdeaAutoDigest(bot) {
       const clusters = await analyzeMarketClusters();
       for (const item of fresh.slice(0, 2)) {
         let idea = null; try { idea = await evaluateInstantCandidate(item, clusters); } catch (aiErr) { console.warn("IdeaHunter AI error:", aiErr.message); }
-        if (!idea) { lastInstantAlertAt = Date.now(); const badge = getSourceBadge(item.source, item.link); const safeHeadline = escapeHtml(item.title); const linkLine = item.link && /^https?:\/\//i.test(item.link) ? "
-<b>Source Link:</b> <a href=\"" + escapeHtml(item.link) + "\">" + escapeHtml(item.source || "Open link") + "</a>" : ""; const fallbackMarkup = buildPostToXMarkup("", item.title + (item.link ? " " + item.link : ""), extractTweetId(item.link)); await bot.sendMessage(chatId, "<b>" + badge + "</b>
-<b>⚡ FRESH NEWS ALERT</b>
-<b>Headline:</b> " + safeHeadline + linkLine + "
-<i>(AI launch kit unavailable — quick alert sent)</i>", { ...(fallbackMarkup ? { reply_markup: fallbackMarkup } : {}), parse_mode: "HTML", disable_web_page_preview: true }); console.log("⚡ Fallback news alert sent: " + item.title.slice(0, 60)); break; }
+        if (!idea) {
+          lastInstantAlertAt = Date.now();
+          const badge = getSourceBadge(item.source, item.link);
+          const safeHeadline = escapeHtml(item.title || "Breaking meme trend");
+          const safeLink = item.link && /^https?:\/\//i.test(item.link) ? item.link : "";
+          const linkLine = safeLink ? `\n\n<a href="${safeLink}">Read Source ↗</a>` : "";
+          const fallbackMsg = `${badge}\n\n<b>${safeHeadline}</b>${linkLine}`;
+          const replyMarkup = buildPostToXMarkup("", item.title || "Breaking meme trend", extractTweetId(safeLink));
+          await bot.sendMessage(chatId, fallbackMsg, {
+            parse_mode: "HTML",
+            disable_web_page_preview: true,
+            ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+          });
+          continue;
+        }
         lastInstantAlertAt = Date.now();
         const replyMarkup = buildPostToXMarkup(idea.launch_post, formatTicker(idea.ticker) + " " + (idea.name || "") + " — " + (idea.why || idea.source_label || "Breaking meme trend"), extractTweetId(idea.source_url || item.link));
         await bot.sendMessage(chatId, formatInstantAlertHtml(idea), {
