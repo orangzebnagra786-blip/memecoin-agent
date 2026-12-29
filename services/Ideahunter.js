@@ -615,6 +615,9 @@ async function evaluateInstantCandidate(item, clusters) {
 Decide if this SINGLE brand-new item is genuinely COIN-WORTHY (funny, visual, weird, highly shareable, and easy to turn into an ORIGINAL meme coin — NOT boring news, NOT tragic, NOT generic, NOT a celebrity/brand copycat).
 - Accept ANY genuinely viral, funny, weird, absurd, international, Chinese, sports, culture, or internet meme moment that can inspire a meme coin (even if unrelated to crypto). If it mentions a known brand/person, simply mention the risk briefly in "why" instead of rejecting it.
 - Reject short, weak, generic, or low-effort 1-2 line tweets. Only mark worthy: true if the item is genuinely viral/high-engagement, culturally strong, and naturally correlates with active Solana meme meta. NEVER invent charity partnerships, donation claims, or third-party organizations. Pure meme humor only.
+- Write x_post and x_reply in the voice of an independent memecoin trader / commentator. Do NOT promote or shill someone else's coin (NO "Join the revolution", NO "Buy $X", NO "All your memes deserve a coin").
+- NO #hashtags anywhere in x_post or x_reply.
+- Use 1-2 natural @tags (like @solana, @pumpdotfun, or @dexscreener) in x_post when relevant.
 
 Item source: ${item.source}
 Text: ${item.title}
@@ -633,6 +636,8 @@ Return STRICT JSON ONLY:
   "description": "1-2 short honest lines ready for Pump.fun (no profit claims).",
   "logo_prompt": "1 crisp AI image prompt for a clean 1:1 square original meme mascot icon, bold vector style, solid background, no text.",
   "x_bio": "1 short deadpan line for X bio.",
+  "x_post": "Short human Crypto Twitter commentary (2-3 lines, witty/observational, 1-2 natural @tags like @solana, @pumpdotfun, or @dexscreener when relevant, zero hashtags, zero coin-shilling).",
+  "x_reply": "Sharp 1-sentence witty reply to drop under the viral tweet (starts conversation, never promotes a coin).",
   "launch_post": "line 1\\nline 2\\n$TICK"
 }`;
 
@@ -694,21 +699,32 @@ function getSourceBadge(sourceName = "", sourceUrl = "") {
   return "🌐 WEB / NEWS";
 }
 
-function extractTweetId(url = "") { const m = String(url || "").match(/\/status\/(\d+)/); return m ? m[1] : null; } function buildPostToXMarkup(tweetText, fallbackText = "", replyToTweetId = null) {
-  const raw = String(tweetText || fallbackText || "")
-    .replace(/<[^>]*>/g, "")
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/\s+/g, " ")
-    .trim();
-  if (!raw) return undefined;
+function extractTweetId(url = "") { const m = String(url || "").match(/\/status\/(\d+)/); return m ? m[1] : null; } function buildPostToXMarkup(tweetText, fallbackText = "", replyToTweetId = null, replyText = "") {
+  const cleanText = (val) =>
+    String(val || "")
+      .replace(/<[^>]*>/g, "")
+      .replace(/&amp;/g, "&")
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/#\w+/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  const rawPost = cleanText(tweetText || fallbackText);
+  if (!rawPost) return undefined;
   const maxLen = 270;
-  const clean = raw.length > maxLen ? raw.slice(0, maxLen - 3).trim() + "..." : raw;
-  const url = "https://twitter.com/intent/tweet?text=" + encodeURIComponent(clean);
-  return {
-    inline_keyboard: [(() => { const row = [{ text: "🐦 Post to X", url }]; const rid = String(replyToTweetId || "").trim(); if (/^\d+$/.test(rid)) { row.push({ text: "💬 Reply on X", url: "https://twitter.com/intent/tweet?in_reply_to=" + encodeURIComponent(rid) + "&text=" + encodeURIComponent(clean) }); } return row; })()],
-  };
+  const post = rawPost.length > maxLen ? rawPost.slice(0, maxLen - 3).trim() + "..." : rawPost;
+  const rawReply = cleanText(replyText || "Wild narrative forming today — watching how the trenches react.");
+  const reply = rawReply.length > maxLen ? rawReply.slice(0, maxLen - 3).trim() + "..." : rawReply;
+  const row = [
+    { text: "🐦 Post to X", url: "https://twitter.com/intent/tweet?text=" + encodeURIComponent(post) },
+  ];
+  if (replyToTweetId && /^\d+$/.test(String(replyToTweetId))) {
+    row.push({
+      text: "💬 Reply on X",
+      url: "https://twitter.com/intent/tweet?in_reply_to=" + String(replyToTweetId) + "&text=" + encodeURIComponent(reply),
+    });
+  }
+  return { inline_keyboard: [row] };
 }
 
 function formatInstantAlertHtml(idea) {
@@ -801,7 +817,7 @@ function startIdeaAutoDigest(bot) {
           const safeLink = item.link && /^https?:\/\//i.test(item.link) ? item.link : "";
           const linkLine = safeLink ? `\n\n<a href="${safeLink}">Read Source ↗</a>` : "";
           const fallbackMsg = `${badge}\n\n<b>${safeHeadline}</b>${linkLine}`;
-          const replyMarkup = buildPostToXMarkup("", item.title || "Breaking meme trend", extractTweetId(safeLink));
+          const replyMarkup = buildPostToXMarkup("", (item.title ? item.title + " — curious if @solana trenches turn this into a narrative today." : "Another weird moment picking up traction on @solana today."), extractTweetId(safeLink), "This definitely has timeline energy — watching where it goes next.");
           await bot.sendMessage(chatId, fallbackMsg, {
             parse_mode: "HTML",
             disable_web_page_preview: true,
@@ -810,7 +826,7 @@ function startIdeaAutoDigest(bot) {
           continue;
         }
         lastInstantAlertAt = Date.now();
-        const replyMarkup = buildPostToXMarkup(idea.launch_post, formatTicker(idea.ticker) + " " + (idea.name || "") + " — " + (idea.why || idea.source_label || "Breaking meme trend"), extractTweetId(idea.source_url || item.link));
+        const replyMarkup = buildPostToXMarkup(idea.x_post || idea.launch_post, (idea.why || idea.source_label || "Wild narrative forming on @solana today") + " — watching how @pumpdotfun reacts.", extractTweetId(idea.source_url || item.link), idea.x_reply);
         await bot.sendMessage(chatId, formatInstantAlertHtml(idea), {
           ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
           parse_mode: "HTML",
@@ -861,14 +877,14 @@ function startIdeaAutoDigest(bot) {
         const chainBadge = tl.chain === "X Layer" ? "⚫ OKX · X Layer" : "🟣 SOLANA";
         const header = `<b>${chainBadge}</b>\n<b>🔥 HOT TWEET — ${tl.count} COINS LINKED</b>\n<b>Tweet Link:</b> <a href="${escapeHtml(tl.url)}">${escapeHtml(tl.url)}</a>`;
         if (idea) {
-          const hotIdeaMarkup = buildPostToXMarkup(idea.launch_post, formatTicker(idea.ticker) + " " + (idea.name || "") + " — " + tl.count + " coins linked to " + tl.url, extractTweetId(tl.url));
+          const hotIdeaMarkup = buildPostToXMarkup(idea.x_post || idea.launch_post, tl.count + " coins already chasing the same tweet on " + (tl.chain === "X Layer" ? "OKX X Layer" : "@solana") + ". Watching which one actually sticks.", extractTweetId(tl.url), idea.x_reply || "Multiple coins already fighting over this thread — let's see which narrative holds.");
           await bot.sendMessage(
             chatId,
             `${header}\n\n${formatInstantAlertHtml(idea)}`,
             { parse_mode: "HTML", disable_web_page_preview: true, ...(hotIdeaMarkup ? { reply_markup: hotIdeaMarkup } : {}) }
           );
         } else {
-          const hotLinkMarkup = buildPostToXMarkup("", "Hot tweet alert: " + tl.count + " " + (tl.chain === "X Layer" ? "X Layer" : "Solana") + " coins linked to " + tl.url, extractTweetId(tl.url));
+          const hotLinkMarkup = buildPostToXMarkup("", tl.count + " coins already chasing the same tweet on " + (tl.chain === "X Layer" ? "OKX X Layer" : "@solana") + ". Watching which one actually sticks.", extractTweetId(tl.url), "Multiple coins already fighting over this thread — let's see which narrative holds.");
           await bot.sendMessage(
             chatId,
             `${header}\n<i>(Active multi-coin X link detected on DexScreener — verify original post before launching)</i>`,
@@ -945,7 +961,7 @@ function startIdeaAutoDigest(bot) {
         await bot.sendMessage(
           chatId,
           `<b>📈 LIVE MARKET TREND SPIKE</b>\nKeyword: <b>${escapeHtml(hw.word.toUpperCase())}</b>\nMentions (24h Solana): <b>${hw.count}</b>\n<b>X Check:</b> ${xStatus}${xPreview}\n<i>(Verify original source & brand risk before launching)</i>`,
-          { parse_mode: "HTML", disable_web_page_preview: true, ...(() => { const rm = buildPostToXMarkup("", "Trending meme keyword: " + hw.word.toUpperCase() + " (" + hw.count + " mentions in 24h) — " + xStatus); return rm ? { reply_markup: rm } : {}; })() }
+          { parse_mode: "HTML", disable_web_page_preview: true, ...(() => { const rm = buildPostToXMarkup("", hw.word.toUpperCase() + " is picking up real noise on @solana today. Early narrative or just a quick wave? Keeping an eye on @dexscreener.", null, "Hearing this name everywhere today — early narrative or just noise?"); return rm ? { reply_markup: rm } : {}; })() }
         );
         console.log(`📈 Market trend spike alert: ${hw.word} (${hw.count}) -> ${xStatus}`);
         break;
