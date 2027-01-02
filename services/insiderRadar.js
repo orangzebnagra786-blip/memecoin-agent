@@ -24,7 +24,7 @@ const MY_X_HANDLE = String(process.env.MY_X_HANDLE || 'orangzeb_9').replace(/^@+
 const XFLUX_DAILY_CAP = Number(process.env.XFLUX_DAILY_CAP || 120);
 const TIER1_INTERVAL_MS = Number(process.env.INSIDER_TIER1_INTERVAL_MS || 20 * 60 * 1000);
 const TIER2_BATCH_SIZE = Number(process.env.INSIDER_TIER2_BATCH_SIZE || 18);
-const GROQ_MODEL = process.env.GROQ_MODEL || 'openai/gpt-oss-20b';
+const GROQ_MODEL = process.env.GROQ_MODEL || 'llama-3.1-8b-instant';
 const ALLOWED_CHAT_ID = String(process.env.TELEGRAM_CHAT_ID || '').trim();
 const SEED_PATH = path.join(__dirname, 'insider_watchlist_146.json');
 
@@ -127,7 +127,7 @@ async function initInsiderTables(pool) {
   }
 }
 
-async function callGroq(prompt, fallback) {
+async function callGroq(prompt, fallback, model = GROQ_MODEL) {
   const apiKey = process.env.GROQ_API_KEY;
   if (!apiKey) return fallback;
 
@@ -138,18 +138,18 @@ async function callGroq(prompt, fallback) {
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
-      model: GROQ_MODEL,
+      model,
       temperature: 0.75,
-      max_tokens: 70,
+      max_tokens: 200,
       messages: [{ role: 'user', content: prompt }],
     }),
   });
 
-  if (!res.ok) return fallback;
+  if (!res.ok) { console.error('[insiderRadar] Groq HTTP ' + res.status + ' (' + model + ')'); if (model !== 'llama-3.1-8b-instant') return callGroq(prompt, fallback, 'llama-3.1-8b-instant'); return fallback; }
   const data = await res.json();
   let reply = String(data?.choices?.[0]?.message?.content || '').trim();
   reply = reply.replace(/^["'`]+|["'`]+$/g, '').replace(/#\w+/g, '').replace(/\s+/g, ' ').trim();
-  return (!reply || reply.length > 180) ? fallback : reply;
+  if (!reply) { console.error('[insiderRadar] Groq empty reply (' + model + ')'); if (model !== 'llama-3.1-8b-instant') return callGroq(prompt, fallback, 'llama-3.1-8b-instant'); return fallback; } return reply.length > 180 ? fallback : reply;
 }
 
 /**
@@ -277,7 +277,11 @@ async function runInsiderCycle(pool, sendTelegramFn, tier = 1) {
   let alerted = 0;
   for (const t of tweets) {
     if (isBannedContent(t.text)) continue;
-
+const trimmed = t.text.trim();
+    const hasCoin = TICKER_RE.test(trimmed) || SOL_CA_RE.test(trimmed);
+    TICKER_RE.lastIndex = 0; SOL_CA_RE.lastIndex = 0;
+    if (trimmed.startsWith('@') && trimmed.length < 55 && !hasCoin) continue;
+    
     const [ins] = await pool.query(
       'INSERT IGNORE INTO insider_seen_tweets (tweet_id, handle, kind) VALUES (?, ?, ?)',
       [t.tweetId, t.handle, 'post']
@@ -294,6 +298,7 @@ async function runInsiderCycle(pool, sendTelegramFn, tier = 1) {
 
     await sendInsiderAlert(sendTelegramFn, { ...t, tickers, cas, replyDraft, isReplyBack: false });
     alerted += 1;
+    await new Promise((r) => setTimeout(r, 1200));
   }
 
   await pool.query(
