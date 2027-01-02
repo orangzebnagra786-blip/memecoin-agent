@@ -112,17 +112,21 @@ async function initInsiderTables(pool) {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
   `);
 
-  const [[{ cnt }]] = await pool.query('SELECT COUNT(*) AS cnt FROM insider_accounts');
-  if (cnt === 0 && fs.existsSync(SEED_PATH)) {
+    const [syncCheck] = await pool.query(
+    'INSERT IGNORE INTO insider_seen_tweets (tweet_id, handle, kind) VALUES (?, ?, ?)',
+    ['__elite_sync_v1__', 'system', 'meta']
+  );
+  if (syncCheck.affectedRows > 0 && fs.existsSync(SEED_PATH)) {
     const seed = JSON.parse(fs.readFileSync(SEED_PATH, 'utf8'));
-    const rows = [];
-    for (const h of seed.tier1_core_20 || []) rows.push([normalizeHandle(h), 1]);
-    for (const h of seed.tier2_rotation_126 || []) rows.push([normalizeHandle(h), 2]);
-    if (rows.length > 0) {
+    const elite = (seed.tier1_core_20 || []).map((h) => normalizeHandle(h)).filter(Boolean);
+    if (elite.length > 0) {
+      await pool.query('DELETE FROM insider_accounts WHERE handle NOT IN (?)', [elite]);
+      const rows = elite.map((h) => [h, 1]);
       await pool.query(
-        'INSERT IGNORE INTO insider_accounts (handle, tier) VALUES ?',
+        'INSERT INTO insider_accounts (handle, tier) VALUES ? ON DUPLICATE KEY UPDATE tier = 1',
         [rows]
       );
+      console.log(`Synced MySQL watchlist to ${elite.length} elite leaderboard insiders.`);
     }
   }
 }
