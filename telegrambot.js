@@ -7,6 +7,7 @@ const {
   handleInsiderCommand,
   MY_X_HANDLE,
 } = require("./services/insiderRadar");
+const { WalletTracker } = require("./services/walletTracker");
 
 const X_INSIDER_ONLY = process.env.X_INSIDER_ONLY !== "false";
 const ALLOWED_CHAT_ID = (process.env.TELEGRAM_CHAT_ID || "").trim();
@@ -22,11 +23,27 @@ const sendToOwner = (text, options = {}) => {
   return bot.sendMessage(ALLOWED_CHAT_ID, text, options);
 };
 
+const walletTracker = new WalletTracker({
+  pool,
+  sendTelegram: (msg) => sendToOwner(msg, { parse_mode: "Markdown" }),
+});
+
 bot.on("message", async (msg) => {
   try {
     const text = (msg.text || "").trim();
     if (!text.startsWith("/")) return;
     const chatId = msg.chat.id;
+
+    // Read-only Solana Wallet Tracker commands (/wallets, /addwallet, /holders, /scorecard, /blacklist)
+    const isOwner = !ALLOWED_CHAT_ID || String(chatId) === String(ALLOWED_CHAT_ID);
+    if (isOwner && walletTracker.initialized) {
+      const trackerReply = await walletTracker.handleTelegramCommand(text);
+      if (trackerReply) {
+        await bot.sendMessage(chatId, trackerReply, { parse_mode: "Markdown" });
+        return;
+      }
+    }
+
     await handleInsiderCommand(
       pool,
       (replyText, opts = {}) => bot.sendMessage(chatId, replyText, opts),
@@ -55,6 +72,13 @@ const REPLY_MS = Math.max(60000, Number(process.env.INSIDER_REPLY_INTERVAL_MS ||
     setInterval(() => checkReplyBacks(pool, sendToOwner).catch((e) => console.error("ReplyBack:", e.message)), REPLY_MS);
   } catch (err) {
     console.error("Insider Radar startup error:", err.message);
+  }
+
+  try {
+    const info = await walletTracker.init();
+    console.log("[WalletTracker] READY:", info);
+  } catch (err) {
+    console.error("[WalletTracker] INIT ERR:", err.message);
   }
 })();
 
