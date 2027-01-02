@@ -24,7 +24,7 @@ const MY_X_HANDLE = String(process.env.MY_X_HANDLE || 'orangzeb_9').replace(/^@+
 const XFLUX_DAILY_CAP = Number(process.env.XFLUX_DAILY_CAP || 120);
 const TIER1_INTERVAL_MS = Number(process.env.INSIDER_TIER1_INTERVAL_MS || 20 * 60 * 1000);
 const TIER2_BATCH_SIZE = Number(process.env.INSIDER_TIER2_BATCH_SIZE || 18);
-const GROQ_MODEL = process.env.GROQ_MODEL || 'llama-3.1-8b-instant';
+const GROQ_MODEL = process.env.GROQ_MODEL || 'openai/gpt-oss-20b';
 const ALLOWED_CHAT_ID = String(process.env.TELEGRAM_CHAT_ID || '').trim();
 const SEED_PATH = path.join(__dirname, 'insider_watchlist_146.json');
 
@@ -140,16 +140,16 @@ async function callGroq(prompt, fallback, model = GROQ_MODEL) {
     body: JSON.stringify({
       model,
       temperature: 0.75,
-      max_tokens: 200,
+      max_tokens: 450, reasoning_effort: 'low',
       messages: [{ role: 'user', content: prompt }],
     }),
   });
 
-  if (!res.ok) { console.error('[insiderRadar] Groq HTTP ' + res.status + ' (' + model + ')'); if (model !== 'llama-3.1-8b-instant') return callGroq(prompt, fallback, 'llama-3.1-8b-instant'); return fallback; }
+  if (!res.ok) { console.error('[insiderRadar] Groq HTTP ' + res.status + ' (' + model + ')'); if (model !== 'openai/gpt-oss-120b') return callGroq(prompt, fallback, 'openai/gpt-oss-120b'); return fallback; }
   const data = await res.json();
   let reply = String(data?.choices?.[0]?.message?.content || '').trim();
   reply = reply.replace(/^["'`]+|["'`]+$/g, '').replace(/#\w+/g, '').replace(/\s+/g, ' ').trim();
-  if (!reply) { console.error('[insiderRadar] Groq empty reply (' + model + ')'); if (model !== 'llama-3.1-8b-instant') return callGroq(prompt, fallback, 'llama-3.1-8b-instant'); return fallback; } return reply.length > 180 ? fallback : reply;
+  if (!reply) { console.error('[insiderRadar] Groq empty reply (' + model + ')'); if (model !== 'openai/gpt-oss-120b') return callGroq(prompt, fallback, 'openai/gpt-oss-120b'); return fallback; } return reply.length > 180 ? fallback : reply;
 }
 
 /**
