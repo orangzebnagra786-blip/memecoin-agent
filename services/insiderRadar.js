@@ -235,10 +235,10 @@ async function searchXFlux(query, limit = 20) {
   if (!query || quotaUsed >= XFLUX_DAILY_CAP) return [];
 
   const apiKey = process.env.XFLUX_API_KEY;
-  const baseUrl = process.env.XFLUX_BASE_URL || 'https://api.xflux.io/v1';
+  const baseUrl = process.env.XFLUX_BASE_URL || 'https://www.xfluxapi.com/api/v1';
   if (!apiKey) return [];
 
-  const url = `${baseUrl}/tweets/search?query=${encodeURIComponent(query)}&limit=${limit}`;
+  const url = `${baseUrl}/search?q=${encodeURIComponent(query)}&limit=${limit}`;
   quotaUsed += 1;
 
   const res = await fetch(url, {
@@ -250,7 +250,7 @@ async function searchXFlux(query, limit = 20) {
   const list = Array.isArray(json?.data) ? json.data : (Array.isArray(json?.tweets) ? json.tweets : []);
   return list.map((t) => ({
     tweetId: String(t.id || t.tweet_id || ''),
-    handle: normalizeHandle(t.author_username || t.username || t.user?.screen_name || ''),
+    handle: normalizeHandle(t?.author?.username || t.author_username || t.username || t.user?.screen_name || ''),
     text: String(t.text || t.full_text || ''),
     tweetType: t.is_retweet ? 'Repost' : (t.is_quote ? 'Quote' : 'Tweet'),
   })).filter((t) => t.tweetId && t.handle && t.text);
@@ -456,5 +456,5 @@ module.exports = {
   draftHumanReply,
   draftFollowUpReply,
   extractCoins,
-  normalizeHandle,
+  normalizeHandle, MY_X_HANDLE,
 };
