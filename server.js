@@ -6,11 +6,11 @@ const cors = require("cors");
 const X_INSIDER_ONLY = process.env.X_INSIDER_ONLY !== "false";
 
 require("./config/db");
-require("./telegrambot");
+const { walletTracker } = require("./telegrambot");
 
 const app = express();
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: "5mb" }));
 app.use(express.static("public"));
 
 app.get("/", (req, res) => {
@@ -18,8 +18,15 @@ app.get("/", (req, res) => {
 });
 
 app.get("/health", (req, res) => {
-  res.json({ ok: true, mode: X_INSIDER_ONLY ? "X_INSIDER_ONLY" : "FULL" });
+  res.json({
+    ok: true,
+    mode: X_INSIDER_ONLY ? "X_INSIDER_ONLY" : "FULL",
+    walletTrackerReady: Boolean(walletTracker && walletTracker.initialized),
+  });
 });
+
+// Read-only Helius Enhanced Webhook endpoint (shared live cache with Telegram /addwallet)
+app.post("/webhooks/helius", (req, res) => walletTracker.handleHeliusWebhook(req, res));
 
 if (!X_INSIDER_ONLY) {
   const cron = require("node-cron");
