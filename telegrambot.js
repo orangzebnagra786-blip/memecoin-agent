@@ -88,3 +88,5 @@ if (!X_INSIDER_ONLY) {
 }
 
 console.log(`Telegram Bot Running (${X_INSIDER_ONLY ? "X_INSIDER_ONLY" : "FULL"})...`);
+
+module.exports = { bot, walletTracker };
